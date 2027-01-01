@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
+import { levels } from '../src/levels.ts'
 import { solutions } from './solutions.ts'
 import { Key, HZ } from '../src/sim.ts'
 
@@ -88,7 +89,7 @@ export async function heist(browser, url, shots, errors) {
       from = to
     }
   }
-  for (let i = 1; i < solutions.length; i++) {
+  for (let i = 1; i < 12; i++) {
     if (i === 1) {
       await click('#levels')
       await click('#level1')
@@ -116,5 +117,28 @@ export async function heist(browser, url, shots, errors) {
     console.log('Level ' + (i + 1) + ' won through keyboard input')
   }
   await shot('complete')
+
+  // One heist from each later tier. The other solutions run without a browser.
+  await page.evaluate(names => localStorage.setItem('loopcrew-wins', JSON.stringify(names)), levels.map(l => l.name))
+  await page.reload()
+  await advance(50)
+  for (const tier of [3, 4, 5, 6, 7]) {
+    const i = levels.findIndex(l => l.tier === tier) + 10
+    await click('#levels')
+    await click('#tier' + tier)
+    await click('#level' + i)
+    for (const tape of solutions[i].slice(0, -1)) {
+      await record(tape)
+      await page.keyboard.press('Space')
+      await click('#keep')
+    }
+    await record(solutions[i].at(-1))
+    if ((await state()).state === 'running') await advance(200)
+    const end = await state()
+    assert.equal(end.state, 'won', levels[i].name + ' ' + JSON.stringify(end))
+    await shot('tier' + tier)
+    console.log(levels[i].name + ' won through keyboard input')
+    await click('#next')
+  }
   await page.close()
 }

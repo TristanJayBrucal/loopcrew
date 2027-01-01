@@ -17,6 +17,7 @@ const paths: Record<string, string> = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   arrow: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  star: '<path d="m12 3 2.7 5.8 6.3.8-4.6 4.4 1.2 6.3L12 17.2 6.4 20.3l1.2-6.3L3 9.6l6.3-.8z"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
   alert: '<path d="M12 3 2 21h20zM12 9v5m0 3h.01"/>',
   plus: '<path d="M4 12h16M12 4v16"/>',

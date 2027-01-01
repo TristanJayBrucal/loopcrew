@@ -1,5 +1,5 @@
 import './style.css'
-import { PASS, levelOpen, levels, tierOpen, tiers } from './levels'
+import { levelOpen, levels, pass, tierOpen, tiers, type Level } from './levels'
 import { Sim, Key, HZ, LIMIT, type Tape } from './sim'
 import { View } from './view'
 import { Sound } from './audio'
@@ -54,6 +54,21 @@ try {
     .filter(name => saved.includes(name) || (original.includes(name) && saved.includes(original.indexOf(name))))
 } catch { /* Storage can be unavailable. */ }
 try { sound.music = localStorage.getItem('loopcrew-music') !== 'off' } catch { /* Storage can be unavailable. */ }
+
+// The best run of each heist. Stars is a set of bits: 1 win, 2 small crew, 4 fast.
+type Best = { ticks: number; clones: number; stars: number }
+const best: Record<string, Best> = {}
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem('loopcrew-best') || '{}')
+  for (const l of levels) {
+    const b = (saved as Record<string, Partial<Best>> | null)?.[l.name]
+    if (b && [b.ticks, b.clones, b.stars].every(n => Number.isInteger(n) && n! >= 0)) best[l.name] = b as Best
+  }
+} catch { /* Storage can be unavailable. */ }
+const starsOf = (l: Level) => best[l.name]?.stars ?? (complete.includes(l.name) ? 1 : 0)
+const starCount = (bits: number) => [1, 2, 4].filter(b => bits & b).length
+const starRow = (bits: number) => '<em class="stars" role="img" aria-label="' + starCount(bits) + ' of 3 stars">' +
+  [1, 2, 3].map(n => '<i' + (n <= starCount(bits) ? ' class="on"' : '') + '>' + icon('star') + '</i>').join('') + '</em>'
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 // A tint washes over the floor and fades: cyan for a rewind, red for an alarm.
@@ -324,6 +339,18 @@ const resetChoice: Choice = ['restart', 'Restart level', 'loop', restart]
 function result(chime = true) {
   const win = sim.status === 'won', alarm = sim.status === 'alarm'
   let opened = ''
+  const par = sim.level.par!
+  const goals = [['Win the heist', win], ['Use ' + par.clones + (par.clones === 1 ? ' clone' : ' clones') + ' or fewer', sim.tapes.length <= par.clones],
+    ['Finish in ' + par.seconds + ' seconds', sim.tick <= par.seconds * HZ]] as const
+  let record = ''
+  if (win && chime) {
+    const old = best[sim.level.name]
+    const earned = goals.reduce((bits, [, met], i) => bits | (met ? 1 << i : 0), 0)
+    if (old && sim.tick < old.ticks) record = 'New best time'
+    best[sim.level.name] = { ticks: Math.min(sim.tick, old?.ticks ?? Infinity), clones: Math.min(sim.tapes.length, old?.clones ?? Infinity),
+      stars: starsOf(sim.level) | earned }
+    try { localStorage.setItem('loopcrew-best', JSON.stringify(best)) } catch { /* Optional persistence. */ }
+  }
   if (win && !complete.includes(sim.level.name)) {
     const before = tiers.filter((_, t) => tierOpen(t, complete))
     complete.push(sim.level.name)
@@ -341,10 +368,11 @@ function result(chime = true) {
   const next = index + 1 < levels.length && levelOpen(levels[index + 1], complete)
   if (win) {
     dialog('result', label, complete.length === levels.length ? 'All heists complete' : 'Heist complete',
-      '<p>Loot extracted &nbsp; · &nbsp; ' + details + '</p>' +
+      '<p>' + details + ' &nbsp; · &nbsp; ' + (record || 'Best ' + (best[sim.level.name].ticks / HZ).toFixed(2) + 's') + '</p><ul class="goals">' +
+      goals.map(([text, met]) => '<li' + (met ? ' class="on"' : '') + '>' + icon('star') + text + '</li>').join('') + '</ul>' +
       (opened ? '<p class="opened">' + opened + ' tier unlocked</p>' :
         !next && index + 1 < levels.length ? '<p>' + unlockRule(levels[index + 1].tier) + '</p>' : ''), [
-        next ? ['next', 'Next level', 'arrow', () => selectLevel(index + 1)] : ['all', 'Level select', 'grid', levelMenu],
+        next ? ['next', 'Next level', 'arrow', () => selectLevel(index + 1)] : ['all', 'Level select', 'grid', () => levelMenu()],
         ['watch', 'Watch full replay', 'play', watch], resetChoice,
       ])
   } else {
@@ -362,24 +390,35 @@ function result(chime = true) {
 // Names the first tier still to be finished, even when several are locked.
 function unlockRule(tier: number) {
   while (!tierOpen(tier - 1, complete)) tier--
-  const left = PASS - levels.filter(l => l.tier === tier - 1 && complete.includes(l.name)).length
+  const left = pass(tier - 1) - levels.filter(l => l.tier === tier - 1 && complete.includes(l.name)).length
   return 'Win ' + left + ' more ' + tiers[tier - 1] + (left === 1 ? ' heist' : ' heists') + ' to unlock ' + tiers[tier] + '.'
 }
-function levelMenu() {
-  const wasWon = sim.status === 'won'
+function levelMenu(tab: unknown = sim.level.tier) {
+  const wasWon = sim.status === 'won', tier = typeof tab === 'number' ? tab : sim.level.tier
+  const own = levels.filter(l => l.tier === tier)
   dialog('levels', 'Loopcrew', 'Select level',
-    '<p>Switching levels starts a new crew.</p>', levels.map((l, i) => {
-      const open = levelOpen(l, complete)
+    '<p>' + levels.reduce((n, l) => n + starCount(starsOf(l)), 0) + ' of ' + levels.length * 3 + ' stars. Switching levels starts a new crew.</p>', own.map(l => {
+      const i = levels.indexOf(l), open = levelOpen(l, complete)
       return ['level' + i, '<span>' + number(i + 1) + '</span><b>' + l.name + '</b>' +
-        icon(complete.includes(l.name) ? 'check' : open ? 'arrow' : 'lock'), '', () => selectLevel(i), !open]
+        (open ? starRow(starsOf(l)) : icon('lock')), '', () => selectLevel(i), !open]
     }), !wasWon)
+  const tabs = document.createElement('div')
+  tabs.className = 'tabs'
   tiers.forEach((name, t) => {
-    const heading = document.createElement('h3')
-    const own = levels.filter(l => l.tier === t)
-    heading.innerHTML = name + '<small>' + (tierOpen(t, complete)
-      ? own.filter(l => complete.includes(l.name)).length + ' / ' + own.length + ' won' : unlockRule(t)) + '</small>'
-    el('level' + levels.indexOf(own[0])).before(heading)
+    const button = document.createElement('button')
+    button.id = 'tier' + t
+    button.innerHTML = (tierOpen(t, complete) ? '' : icon('lock')) + name
+    button.setAttribute('aria-pressed', String(t === tier))
+    button.onclick = () => {
+      levelMenu(t)
+      el('tier' + t).focus({ preventScroll: true })
+    }
+    tabs.append(button)
   })
+  const heading = document.createElement('h3')
+  heading.innerHTML = tiers[tier] + '<small>' + (tierOpen(tier, complete)
+    ? own.filter(l => complete.includes(l.name)).length + ' / ' + own.length + ' won' : unlockRule(tier)) + '</small>'
+  el('level' + levels.indexOf(own[0])).before(tabs, heading)
 }
 function mute() {
   const enabled = sound.toggle()
@@ -406,6 +445,7 @@ function help() {
     '<p>Move with WASD, arrows or the joystick. W moves up-right and D moves down-right. Press E near a switch or the diamond. Carry the loot onto the green exit.</p>' +
     '<p>The clock starts on your first input. End early with Space. Choose Keep to replay your movements as a clone. It stays where you stopped. Select a numbered clone to delete it.</p>' +
     '<p>Changed actions and blocked routes turn clones red. Their noise attracts guards. A red beam or a sighting of anyone ends the loop.</p>' +
+    '<p>Patrols and sweeping cameras follow the same pattern every loop. Conveyor belts only go one way. Teleporters link two pads of the same color.</p>' +
     '<p>Timeline bars show movement. White marks show interactions. Press F to cycle through 1×, 2× and 4× speed.</p>' +
     '<details><summary>Show hints for ' + sim.level.name + '</summary><ol>' +
     sim.level.guide.map(s => '<li>' + s + '</li>').join('') + '</ol></details>',
@@ -413,7 +453,7 @@ function help() {
 }
 
 for (const [id, fn] of Object.entries({ levels: levelMenu, help, pause, end, sound: mute, speed: cycleSpeed })) {
-  el(id).onclick = () => { if (!overlay) fn() }
+  el(id).onclick = () => { if (!overlay) (fn as () => void)() }
 }
 document.addEventListener('pointerdown', () => sound.unlock(), { passive: true })
 document.addEventListener('click', e => {

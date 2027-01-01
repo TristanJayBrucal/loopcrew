@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { HZ, Key } from '../src/sim.ts'
 
 // Each row is a complete input tape, including the idle ticks used to sync roles.
@@ -9,7 +10,7 @@ const right = (tiles: number) => ticks(Key.Right, 20 * tiles)
 const left = (tiles: number) => ticks(Key.Left, 20 * tiles)
 const grabAndExit = [Key.Act, ...right(1), ...down(4)]
 
-export const solutions: number[][][] = [
+const classics: number[][][] = [
   // Pressure Point. Leave the first runner on the plate.
   [
     up(4),
@@ -85,3 +86,11 @@ export const solutions: number[][][] = [
     [...wait(2.6), ...up(1), ...right(6), ...wait(0.4), ...up(2), ...wait(1), ...up(1), ...right(5), ...up(1), Key.Act, ...wait(1.3), ...down(6)],
   ],
 ]
+
+// Generated heists store each run as pairs of input and tick count.
+const generated: number[][][] = JSON.parse(readFileSync(new URL('./heists.json', import.meta.url), 'utf8'))
+export const solutions = [...classics, ...generated.map(runs => runs.map(pairs => {
+  const tape: number[] = []
+  for (let i = 0; i < pairs.length; i += 2) tape.push(...ticks(pairs[i], pairs[i + 1]))
+  return tape
+}))]

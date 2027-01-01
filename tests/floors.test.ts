@@ -11,20 +11,23 @@ test('maps are rectangular and everything stands on free floor', () => {
   for (const l of levels) {
     for (const row of [...l.tiles, ...l.upper ?? l.tiles]) assert.equal(row.length, l.tiles[0].length, l.name)
     assert.equal((l.upper ?? l.tiles).length, l.tiles.length, l.name)
-    for (const p of [l.start, l.loot, l.exit, ...l.pads, ...l.panels, ...l.guards, ...l.doors]) {
+    for (const p of [l.start, l.loot, l.exit, ...l.pads, ...l.panels, ...l.guards, ...l.doors, ...l.belts ?? [], ...(l.ports ?? []).flat(), ...l.guards.flatMap(g => g.patrol ?? [])]) {
       assert.equal(l.tiles[p.z][p.x], '.', `${l.name} ${p.x},${p.z}`)
       assert.ok([0, HEIGHT].includes(elevation(l, p)), `${l.name} ${p.x},${p.z} is on stairs`)
     }
   }
 })
 
-test('each tier has four heists and opens after three wins in the one before', () => {
-  tiers.forEach((_, t) => assert.equal(levels.filter(l => l.tier === t).length, 4))
+test('each tier opens after enough wins in the one before', () => {
+  assert.deepEqual(tiers.map((_, t) => levels.filter(l => l.tier === t).length), [4, 4, 4, 20, 20, 20, 20, 20])
   const rookie = levels.filter(l => l.tier === 0).map(l => l.name), crew = levels.filter(l => l.tier === 1).map(l => l.name)
   assert.equal(tierOpen(1, rookie.slice(0, 2)), false)
   assert.equal(tierOpen(1, rookie.slice(1)), true)
   assert.equal(tierOpen(2, crew), false)
   assert.equal(tierOpen(2, [...rookie, ...crew.slice(1)]), true)
+  const nine = levels.filter(l => l.tier === 3).slice(0, 9).map(l => l.name), master = levels.filter(l => l.tier === 2).map(l => l.name)
+  assert.equal(tierOpen(4, [...rookie, ...crew, ...master, ...nine]), false)
+  assert.equal(tierOpen(4, [...rookie, ...crew, ...master, ...nine, levels.filter(l => l.tier === 3)[9].name]), true)
   // A heist that was already won stays open.
   assert.equal(levelOpen(find('Crossed Wires'), ['Crossed Wires']), true)
 })
