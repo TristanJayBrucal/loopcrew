@@ -1,6 +1,6 @@
 # LOOPCREW
 
-A five-level time-loop heist for one player and up to five recorded clones. Every model, icon, effect and sound is generated locally. The game runs entirely in the browser with Three.js and Web Audio.
+A twelve-level time-loop heist for one player and up to five recorded clones. Every model, icon, effect and sound is generated locally. The game runs entirely in the browser with Three.js and Web Audio.
 
 ## Play immediately
 
@@ -20,7 +20,7 @@ Open the local address printed by Vite. To build, run `npm run build`. This type
 3. In the new loop, press **W** briefly to line up with the doorway. Use **D** to cross once the clone opens it. Approach the yellow diamond and press **E**.
 4. Carry it onto the green exit. Choose **Watch full replay** to see the winning run and its entire crew together.
 
-The clock starts on your first move, interaction or speed change. Use the question mark for the field guide and optional hints for the selected level. You can open any heist from **Levels**. The game saves completion marks locally when browser storage is available. Switching levels or reloading clears the current recordings.
+The clock starts on your first move, interaction or speed change. Use the question mark for the field guide and optional hints for the selected level. Open any unlocked heist from **Levels**. The game saves completion marks locally when browser storage is available. Switching levels or reloading clears the current recordings.
 
 ## Music and motion
 
@@ -48,13 +48,24 @@ The lights follow the beat. If your system asks for reduced motion, camera movem
 
 Clones repeat the original inputs in the changed world. If an interaction has a different outcome or a clone drifts more than 0.12 tiles from its recorded path, it stops, turns red and emits a noise. The guard follows a route to the noise and returns to its post. A decoy panel rings a remote speaker behind the guard. A sighting of any runner or contact with an active laser ends the loop immediately. Failed attempts can still be kept. A crew member carrying the loot must reach the exit before time runs out.
 
-| Heist | Time | Puzzle |
-| --- | ---: | --- |
-| Pressure Point | 20 s | Leave a clone on the plate to hold a door. |
-| False Signal | 20 s | Coordinate a remote decoy with a crossing. |
-| Blind Spot | 18 s | Disable the camera while the plate holder moves. |
-| Time Lock | 16 s | Coordinate a plate holder, a switch operator and a runner. |
-| Crossed Wires | 24 s | Combine the camera, plate, laser and guard. Using the one-shot switch early breaks a clone's plan. |
+Heists come in three tiers. Winning any three in a tier unlocks the next, and a heist you have won always stays open.
+
+| Tier | Heist | Time | Puzzle |
+| --- | --- | ---: | --- |
+| Rookie | Pressure Point | 20 s | Leave a clone on the plate to hold a door. |
+| Rookie | False Signal | 20 s | Coordinate a remote decoy with a crossing. |
+| Rookie | Blind Spot | 18 s | Disable the camera while the plate holder moves. |
+| Rookie | High Ground | 20 s | Use the upper floor for the first time. |
+| Crew | Time Lock | 16 s | Coordinate a plate holder, a switch operator and a runner. |
+| Crew | Crossed Wires | 24 s | Combine the camera, plate, laser and guard. Using the one-shot switch early breaks a clone's plan. |
+| Crew | Double Lock | 18 s | Hold two plates, one on each floor. |
+| Crew | Night Watch | 18 s | Slip past a guard at the top of the stairs. |
+| Mastermind | Relay | 22 s | Pass three clones through a chain of doors. |
+| Mastermind | Two Alarms | 22 s | Distract a guard on each floor. |
+| Mastermind | Glass Ceiling | 22 s | Combine two plates, a laser and a timed door. |
+| Mastermind | The Long Con | 26 s | Hold four plates and run a decoy with a full crew. |
+
+Some maps have an upper floor, reached only by stairs. Guards and cameras watch their own floor, and sound does not carry between floors. Nobody can see a runner on the stairs. A door shows one lamp for each signal it needs, in the color of the matching plate. The lamp turns green while that signal is on.
 
 ## Tests
 
@@ -63,7 +74,7 @@ npm test
 npm run test:browser
 ```
 
-The first command runs the headless Node tests. They play scripted input sequences for all five levels, compare complete states during deterministic replay and cover blocked paths, mismatched interactions, noise, alarms, timing, deletion and the clone limit. They do not require a browser or a GPU.
+The first command runs the headless Node tests. They play scripted input sequences for all twelve levels, compare complete states during deterministic replay and cover blocked paths, mismatched interactions, noise, alarms, timing, deletion and the clone limit. They do not require a browser or a GPU.
 
 The second command starts a temporary Vite server and drives a headless browser through Playwright. Windows uses installed Microsoft Edge by default. On other systems, install the browser once with `npx playwright install chromium`. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to select an installed browser. An optional `BASE_URL` can point to an already served build or an absolute file URL for the standalone version. Screenshots go into `screenshots/` or the directory set by `GAME_SHOTS`. Console errors and uncaught page exceptions fail the test.
 
@@ -72,7 +83,7 @@ GitHub runs both commands on every pull request and before each publish. A faili
 ## Project layout
 
 - `src/sim.ts` implements fixed 60 Hz movement, collision, interactions, guard navigation, sight, recordings and victory. A frame stores its input mask, position and interaction result. Clones act oldest first. An early recording leaves its clone standing still after its last tick.
-- `src/levels.ts` contains the tile maps, timers, signal connections and hints. Coordinates identify tile centers.
+- `src/levels.ts` contains the tile maps, timers, signal connections and hints. Coordinates identify tile centers. An optional `upper` map marks the raised floor and its stairs.
 - `src/models.ts` and `src/view.ts` build and render the isometric scene. Vision cones use the simulation's wall intersections.
 - `src/main.ts` converts input into ticks, draws the HUD and manages attempts and replays. `src/audio.ts` synthesizes sound effects and mixes them with the score in `src/music.ts`. `src/effects.ts` draws sparks, dust and confetti. Visual effects never change the simulation.
 - `tests/solutions.ts` contains reproducible input sequences. `tests/browser.mjs` and `tests/heist.mjs` exercise the UI through Playwright.

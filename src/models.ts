@@ -1,10 +1,12 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import type { Level, Point } from './levels'
+import { HEIGHT, elevation, type Level, type Point } from './levels'
 
 export const yellow = 0xffd428, cyan = 0x41eaff, mint = 0x36ffae, red = 0xff345b
 export const shades = [0x45eaff, 0xcd90ff, 0xff88bb, 0x73ffb7, 0xff9455]
+// Plates and the lamps on their doors share a color.
+export const padColors = [cyan, 0xff8ad8, 0xffb04a, 0xa8ff5c]
 const ink = 0x131c32, edge = 0x394966, trim = 0x7386a7, dark = 0x212e47
 
 // Batch the hard-surface models into a lit mesh and an emissive mesh.
@@ -103,7 +105,8 @@ export function floor(level: Level) {
       }
     }
   }
-  for (const door of level.doors) {
+  // A cable joins a lone plate to its door when both are on the ground floor.
+  for (const door of level.upper ? [] : level.doors) {
     const pad = level.pads[0]
     const z = door.z + 0.5
     if (pad) {
@@ -120,7 +123,12 @@ export function floor(level: Level) {
 
 export function obstacles(level: Level) {
   const b = new Parts()
+  // Lift each finished piece onto its own floor.
+  const lift = (from: number[], y: number) => {
+    if (y) [b.lit, b.bright].forEach((list, i) => list.slice(from[i]).forEach(g => g.translate(0, y, 0)))
+  }
   level.tiles.forEach((row, z) => [...row].forEach((t, x) => {
+    const from = [b.lit.length, b.bright.length]
     if (t === '#') {
       b.box(x, 0.56, z, 0.79, 1.13, 1, dark)
       b.box(x, 1.16, z, 0.88, 0.13, 0.98, 0x4d617f)
@@ -156,27 +164,80 @@ export function obstacles(level: Level) {
       }
       for (let i = -2; i <= 2; i++) b.box(x + i * 0.11, 1.465, z, 0.06, 0.018, 0.48, dark)
     }
+    lift(from, elevation(level, { x, z }))
   }))
   for (const g of level.doors) {
-    const z = g.z + (g.size - 1) / 2
+    const from = [b.lit.length, b.bright.length]
+    const half = (g.size - 1) / 2
+    const x = g.across ? g.x + half : g.x, z = g.across ? g.z : g.z + half
+    // U runs along the opening and V through it.
+    const part = (u: number, y: number, v: number, along: number, h: number, through: number, c: number, angle = 0) => g.across
+      ? b.box(x + u, y, z + v, along, h, through, c, false, angle) : b.box(x + v, y, z + u, through, h, along, c, false, angle)
     for (const s of [-1, 1]) {
-      b.box(g.x, 0.675, z + s * g.size / 2, 0.85, 1.35, 0.21, ink)
-      b.box(g.x, 1.38, z + s * g.size / 2, 0.92, 0.11, 0.26, trim)
-      for (let j = 0; j < 5; j++) b.box(g.x + 0.432, 0.24 + j * 0.19, z + s * g.size / 2, 0.03, 0.09, 0.18, 0xfcad31)
+      part(s * g.size / 2, 0.675, 0, 0.21, 1.35, 0.85, ink)
+      part(s * g.size / 2, 1.38, 0, 0.26, 0.11, 0.92, trim)
+      for (let j = 0; j < 5; j++) part(s * g.size / 2, 0.24 + j * 0.19, 0.432, 0.18, 0.09, 0.03, 0xfcad31)
     }
-    b.box(g.x, 0.036, z, 0.59, 0.066, g.size, ink)
-    for (let i = -4; i <= 4; i++) b.box(g.x, 0.075, z + i * 0.19, 0.44, 0.028, 0.082, 0xcc943e, false, -0.39)
+    part(0, 0.036, 0, g.size, 0.066, 0.59, ink)
+    for (let i = -4; i <= 4; i++) part(i * 0.19, 0.075, 0, 0.082, 0.028, 0.44, 0xcc943e, -0.39)
+    lift(from, elevation(level, { x: g.x, z: g.z }))
   }
   return b.finish()
 }
 
-export function plate(on: boolean) {
+// The upper floor: a raised slab with lit edges, its own back wall and stairs.
+export function deck(level: Level) {
+  const b = new Parts()
+  const type = (x: number, z: number) => level.upper?.[z]?.[x] ?? '.'
+  level.upper?.forEach((row, z) => [...row].forEach((t, x) => {
+    if (t === '=') {
+      b.box(x, HEIGHT / 2 - 0.06, z, 1, HEIGHT - 0.12, 1, 0x1a2740)
+      b.box(x, HEIGHT - 0.055, z, 0.986, 0.11, 0.986, (x + z) % 2 ? 0x566a8e : 0x5b7096)
+      // Panels on the two visible faces, with a light strip under the lip.
+      for (const [dx, dz] of [[1, 0], [0, 1]]) {
+        if (type(x + dx, z + dz) !== '.') continue
+        const face = (y: number, out: number, w: number, h: number, d: number, c: number, lit = false) =>
+          b.box(x + dx * out, y, z + dz * out, dx ? d : w, h, dx ? w : d, c, lit)
+        face(HEIGHT * 0.44, 0.505, 0.84, 0.62, 0.03, 0x2b3d5e)
+        face(HEIGHT - 0.2, 0.515, 0.94, 0.045, 0.03, 0x59caff, true)
+        face(HEIGHT + 0.03, 0.47, 1, 0.07, 0.07, 0xe8ac3e)
+      }
+      // The walls behind rise with the floor.
+      if (!z) { b.box(x, HEIGHT + 0.43, -0.535, 0.986, 1.04, 0.34, dark); b.box(x, HEIGHT + 0.985, -0.535, 0.994, 0.12, 0.42, edge)
+        b.box(x, HEIGHT + 0.45, -0.35, 0.86, 0.62, 0.05, 0x32445f) }
+      if (!x) { b.box(-0.535, HEIGHT + 0.43, z, 0.34, 1.04, 0.986, dark); b.box(-0.535, HEIGHT + 0.985, z, 0.42, 0.12, 0.994, edge)
+        b.box(-0.35, HEIGHT + 0.45, z, 0.05, 0.62, 0.86, 0x32445f) }
+    } else if (t !== '.') {
+      const sideways = t === '<' || t === '>'
+      for (let i = 0; i < 4; i++) {
+        const k = -0.375 + i * 0.25
+        const p = sideways ? { x: x + k, z } : { x, z: z + k }
+        const h = elevation(level, p)
+        b.box(p.x, h / 2, p.z, sideways ? 0.25 : 1, h, sideways ? 1 : 0.25, i % 2 ? 0x4e6288 : 0x586d95)
+        b.box(p.x, h + 0.008, p.z, sideways ? 0.05 : 0.9, 0.016, sideways ? 0.9 : 0.05, yellow, true)
+      }
+      // Low rails close off the open sides.
+      for (const s of [-1, 1]) {
+        if (type(x + (sideways ? 0 : s), z + (sideways ? s : 0)) === t) continue
+        for (let i = 0; i < 4; i++) {
+          const k = -0.375 + i * 0.25
+          const p = sideways ? { x: x + k, z } : { x, z: z + k }
+          b.box(p.x + (sideways ? 0 : s * 0.47), elevation(level, p) + 0.14, p.z + (sideways ? s * 0.47 : 0),
+            sideways ? 0.26 : 0.07, 0.3, sideways ? 0.07 : 0.26, 0x8fa6cc)
+        }
+      }
+    }
+  }))
+  return b.finish()
+}
+
+export function plate(on: boolean, color = cyan) {
   const b = new Parts()
   b.disc(0, 0.061, 0, 0.735, 0.12, ink, false, 12)
   b.disc(0, 0.11, 0, 0.661, 0.07, 0x186b92)
   b.disc(0, 0.15, 0, 0.555, 0.04, on ? 0x20aebc : 0x165574)
-  b.ring(0, 0.176, 0, 0.658, 0.055, on ? mint : cyan)
-  b.ring(0, 0.179, 0, 0.53, 0.012, 0x5cffff)
+  b.ring(0, 0.176, 0, 0.658, 0.055, on ? mint : color)
+  b.ring(0, 0.179, 0, 0.53, 0.012, color)
   for (const s of [-1, 1]) {
     for (const j of [-1, 1]) b.line(j * 0.213, s * 0.225, 0, s * 0.064, 0.19, 0.068, 0xa5ffff)
   }

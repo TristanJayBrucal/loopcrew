@@ -1,8 +1,8 @@
 import * as T from 'three'
-import type { Level, Point, Sensor } from './levels'
+import { HEIGHT, elevation, type Level, type Point, type Sensor } from './levels'
 import type { Actor, Sim } from './sim'
 import { Chips } from './effects'
-import { Parts, at, cyan, exitPad, floor, gem, mint, obstacles, plate, red, runner, shades, vault, yellow } from './models'
+import { Parts, at as place, cyan, deck, exitPad, floor, gem, mint, obstacles, padColors, plate, red, runner, shades, vault, yellow } from './models'
 
 const yaw = 33 * Math.PI / 180, pitch = 35 * Math.PI / 180
 const dark = 0x212e47, ink = 0x131c32
@@ -21,6 +21,9 @@ function glowMap() {
   return new T.CanvasTexture(c)
 }
 const gradient = glowMap()
+// Heights below are measured from whichever floor or stair is at that point.
+let ground = (_: Point) => 0
+const at = <O extends T.Object3D>(o: O, p: Point, y = 0) => place(o, p, y + ground(p))
 const loc = new T.Vector3()
 type Update = (s: Sim, now: number, dt: number) => void
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -39,7 +42,7 @@ export class View {
   width = 0
   height = 0
   updates: Update[] = []
-  chips = new Chips()
+  chips = new Chips(p => ground(p))
   // Set by the game each frame. Beat falls from 1 to 0 after each strong beat.
   beat = 0
   urgent = false
@@ -83,13 +86,15 @@ export class View {
     this.height = this.el.clientHeight
     if (!this.width || !this.height) return
     const w = this.level.tiles[0].length, d = this.level.tiles.length
-    const center = new T.Vector3((w - 1) / 2, 0.15, (d - 1) / 2)
+    // The upper floor raises the top of the scene.
+    const lift = this.level.upper ? HEIGHT / 2 : 0
+    const center = new T.Vector3((w - 1) / 2, 0.15 + lift, (d - 1) / 2)
     this.camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
       .multiplyScalar(32).add(center)
     this.camera.lookAt(center)
     this.base.copy(this.camera.position)
     const scale = Math.min(this.width / (w * Math.cos(yaw) + d * Math.sin(yaw) + 1.4),
-      this.height / ((w * Math.sin(yaw) + d * Math.cos(yaw)) * Math.sin(pitch) + 2.28))
+      this.height / ((w * Math.sin(yaw) + d * Math.cos(yaw)) * Math.sin(pitch) + 2.28 + lift * 2 * Math.cos(pitch)))
     this.camera.right = this.width / (2 * scale)
     this.camera.left = -this.camera.right
     this.camera.top = this.height / (2 * scale)
@@ -110,7 +115,7 @@ export class View {
       el.hidden = !visible
       if (!visible) return
       if (text !== el.textContent) el.textContent = text
-      loc.set(pos.x, y, pos.z).project(this.camera)
+      loc.set(pos.x, y + ground(pos), pos.z).project(this.camera)
       const x = Math.round(this.width * (1 + loc.x) / 2), top = Math.round(this.height * (1 - loc.y) / 2)
       el.style.transform = 'translate(' + x + 'px,' + top + 'px) translate(-50%, -100%)'
     }
@@ -241,8 +246,10 @@ export class View {
       b.box(0, 1.24, 0, 0.4, 0.37, 0.76, 0xcbd4e0)
       b.box(0, 1.24, 0.4, 0.33, 0.29, 0.1, ink)
       b.box(0, 1.24, 0.465, 0.154, 0.14, 0.037, red, true)
-      this.stage.add(at(b.finish(), c))
-      led = this.flare({ x: c.x, z: c.z + 0.52 }, red, 1.25, 1.25, 0.9)
+      const body = at(b.finish(), c)
+      body.rotation.y = Math.atan2(c.dx, c.dz)
+      this.stage.add(body)
+      led = this.flare({ x: c.x + c.dx * 0.52, z: c.z + c.dz * 0.52 }, red, 1.25, 1.25, 0.9)
     } else this.addRunner(index, true)
     // A bright arc sweeps outward inside the cone. The cone itself is exact.
     const wave = new T.BufferAttribute(new Float32Array((n + 1) * 3), 3)
@@ -261,14 +268,15 @@ export class View {
       scan.material.opacity = 0.8 * (1 - sweep)
       field.material.opacity = 0.38 + (hunting ? 0.1 : 0) + 0.05 * Math.sin(t * 3)
       if (led) led.scale.setScalar(1.1 + 0.3 * Math.sin(t * 5))
-      pos.setXYZ(0, g.x, 0.115, g.z)
+      const base = ground(g)
+      pos.setXYZ(0, g.x, base + 0.115, g.z)
       for (let i = 0; i <= n; i++) {
         const a = Math.atan2(g.dz, g.dx) + g.angle * Math.PI / 180 * (i / n - 0.5)
         const dx = Math.cos(a), dz = Math.sin(a)
         const r = sim.sightRange(g, dx, dz, g.range)
-        pos.setXYZ(i + 1, g.x + dx * r, 0.115, g.z + dz * r)
+        pos.setXYZ(i + 1, g.x + dx * r, base + 0.115, g.z + dz * r)
         const reach = Math.min(r, g.range * sweep)
-        wave.setXYZ(i, g.x + dx * reach, 0.12, g.z + dz * reach)
+        wave.setXYZ(i, g.x + dx * reach, base + 0.12, g.z + dz * reach)
       }
       pos.needsUpdate = wave.needsUpdate = true
     })
@@ -283,10 +291,11 @@ export class View {
     this.labels.replaceChildren()
     this.updates = []
     this.level = level
+    ground = p => elevation(level, p)
     this.chips.clear()
     this.loaded = this.time
     this.prev.sim = undefined
-    this.stage.add(floor(level), obstacles(level), at(exitPad(), level.exit), at(vault(), level.loot))
+    this.stage.add(floor(level), deck(level), obstacles(level), at(exitPad(), level.exit), at(vault(), level.loot))
     this.resize()
     this.renderer.shadowMap.needsUpdate = true
     const idle = (sim: Sim, p: Point) => sim.actors.every(a => Math.hypot(a.x - p.x, a.z - p.z) > 0.75)
@@ -307,14 +316,14 @@ export class View {
     this.updates.push((s, t) => {
       loot.visible = sparkle.visible = s.carrier === null
       lootPool.visible = loot.visible
-      loot.position.y = 1.015 + 0.068 * Math.sin(t * 2.5)
+      loot.position.y = ground(level.loot) + 1.015 + 0.068 * Math.sin(t * 2.5)
       loot.rotation.y = t * 1.1
       sparkle.scale.setScalar(2.2 + 0.28 * Math.sin(t * 4) + 0.35 * this.beat)
       exitPool.material.opacity = 0.48 + (s.carrier === null ? 0 : 0.35 * this.beat)
       beacons.forEach((ring, i) => {
         const k = (t * 0.7 + i / 3) % 1
         ring.visible = s.carrier !== null
-        ring.position.y = 0.12 + k * 1.5
+        ring.position.y = ground(level.exit) + 0.12 + k * 1.5
         ring.scale.setScalar(1 - k * 0.75)
       })
       lootTag(level.loot, 1.68, loot.visible && idle(s, level.loot))
@@ -336,26 +345,28 @@ export class View {
         lamp.material.opacity = 0.3 + 0.1 * Math.sin(t * 2 - offset * 0.55) + 0.28 * this.beat
       }
     })
-    level.pads.forEach(p => {
-      const on = at(plate(true), p), off = at(plate(false), p)
-      const tag = this.tag('Plate', cyan)
+    level.pads.forEach((p, i) => {
+      const color = padColors[i % padColors.length]
+      const on = at(plate(true, color), p), off = at(plate(false, color), p)
+      const tag = this.tag('Plate', color)
       this.stage.add(on, off)
-      const aura = this.pool(p, cyan, 3.2, 0.42)
+      const aura = this.pool(p, color, 3.2, 0.42)
       let down = false, sink = 0
       this.updates.push((s, t, dt) => {
         on.visible = s.active(p.id)
         off.visible = !on.visible
-        if (on.visible && !down) this.chips.burst(p, { count: 14, color: [cyan, mint], y: 0.2, speed: 2.2, up: 1.6 })
+        if (on.visible && !down) this.chips.burst(p, { count: 14, color: [color, mint], y: 0.2, speed: 2.2, up: 1.6 })
         down = on.visible
         sink = ease(sink, down ? 1 : 0, 16, dt)
-        on.position.y = off.position.y = -0.045 * sink
+        on.position.y = off.position.y = ground(p) - 0.045 * sink
         aura.scale.setScalar(1 + (down ? 0.22 * this.beat : 0))
         aura.material.opacity = 0.49 + 0.12 * Math.sin(t * 3)
         tag(p, 1.03, idle(s, p))
       })
     })
     level.doors.forEach(d => {
-      const p = { x: d.x, z: d.z + (d.size - 1) / 2 }
+      const half = (d.size - 1) / 2
+      const p = d.across ? { x: d.x + half, z: d.z } : { x: d.x, z: d.z + half }
       const b = new Parts()
       b.box(0, 0.65, 0, 0.19, 1.19, d.size - 0.13, 0x431b38)
       for (let i = 0; i < 7; i++) {
@@ -365,7 +376,19 @@ export class View {
       b.box(0, 1.22, 0, 0.27, 0.094, d.size, 0xff4963, true)
       for (const s of [-1, 1]) b.box(0, 0.68, s * (d.size / 2 - 0.126), 0.66, 1.25, 0.05, red, true)
       const door = at(b.finish(1, false), p)
+      if (d.across) door.rotation.y = Math.PI / 2
       this.stage.add(door)
+      // One lamp per signal, in its plate's color, turns green while that signal is on.
+      const lamps = d.needs.map((id, i) => {
+        const pad = level.pads.findIndex(pad => pad.id === id)
+        const color = pad < 0 ? 0xb049ff : padColors[pad % padColors.length]
+        const lamp = new T.Mesh(new T.SphereGeometry(0.13, 12, 8), new T.MeshBasicMaterial({ color }))
+        const side = d.size / 2, back = -0.17 + i * 0.34
+        this.stage.add(at(lamp, p, 1.53))
+        lamp.position.x += d.across ? -side : back
+        lamp.position.z += d.across ? back : -side
+        return { id, color, lamp }
+      })
       const pool = this.pool(p, red, 3.4, 0.5, 0.098), glow = this.flare(p, red, 1.08, 2.3, 0.42)
       const tag = this.tag('', red, 'lock')
       let slide = 0, was = false
@@ -373,11 +396,12 @@ export class View {
         // The shutter drops into the floor. Collision already follows the signal.
         const open = d.needs.every(id => s.active(id))
         if (open && !was) for (const side of [-0.5, 0, 0.5])
-          this.chips.burst({ x: p.x, z: p.z + side * d.size }, { count: 7, color: [red, 0xffb54d], y: 0.15, speed: 1.5, up: 2.4 })
+          this.chips.burst({ x: p.x + (d.across ? side * d.size : 0), z: p.z + (d.across ? 0 : side * d.size) }, { count: 7, color: [red, 0xffb54d], y: 0.15, speed: 1.5, up: 2.4 })
+        for (const { id, color, lamp } of lamps) lamp.material.color.set(s.active(id) ? mint : color)
         was = open
         slide = ease(slide, open ? 1 : 0, 15, dt)
         door.visible = slide < 0.985
-        door.position.y = -1.32 * slide
+        door.position.y = ground(p) - 1.32 * slide
         glow.visible = !open
         glow.material.opacity = 0.36 + 0.2 * this.beat
         pool.material.color.set(open ? mint : red)
@@ -410,7 +434,7 @@ export class View {
       const b = new Parts()
       for (let i = 0; i < 3; i++) b.line(l.x, l.z, l.end.x, l.end.z, 0.23 + i * 0.25, 0.048, 0xff2145)
       const beam = b.finish()
-      const g = this.pool({ x: l.x, z: (l.z + l.end.z) / 2 }, red, 2.45, 0.45)
+      const g = this.pool({ x: (l.x + l.end.x) / 2, z: (l.z + l.end.z) / 2 }, red, 2.45, 0.45)
       this.stage.add(beam)
       const spark = this.flare(l, red, 0.5, 0.9, 0.9)
       let was = true
@@ -423,7 +447,7 @@ export class View {
         was = on
         // A hot spot races along the beams.
         const k = 0.5 - 0.5 * Math.cos(t * 3.2)
-        spark.position.set(l.x + (l.end.x - l.x) * k, 0.5, l.z + (l.end.z - l.z) * k)
+        spark.position.set(l.x + (l.end.x - l.x) * k, ground(l) + 0.5, l.z + (l.end.z - l.z) * k)
         g.material.opacity = 0.42 + 0.08 * Math.sin(t * 7)
       })
     })
