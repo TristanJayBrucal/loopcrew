@@ -11,7 +11,23 @@ const app = el('app')
 const track = el('tracks') as HTMLCanvasElement
 const ctx = track.getContext('2d')!
 const sound = new Sound()
-const view = new View(el('arena'))
+const view = createView()
+// Without WebGL nothing can be drawn, so explain that in place of an empty board.
+function createView() {
+  try {
+    return new View(el('arena'))
+  } catch (error) {
+    for (const part of app.children) if (part.id !== 'shade') part.setAttribute('inert', '')
+    el('modal').innerHTML = '<div class="eyebrow">Loopcrew</div><h2 id="modalTitle">Graphics unavailable</h2>' +
+      '<p>LOOPCREW needs WebGL 2, and this browser could not start it.</p>' +
+      '<p>Turn on hardware acceleration in your browser settings, update the browser or try another one.</p>' +
+      '<button id="reload" class="primary">Try again</button>'
+    el('reload').onclick = () => location.reload()
+    el('shade').hidden = false
+    el('reload').focus()
+    throw error
+  }
+}
 const colors = shades.map(n => '#' + n.toString(16).padStart(6, '0'))
 const number = (n: number) => String(n).padStart(2, '0')
 const setText = (e: Element, value: string) => { if (e.textContent !== value) e.textContent = value }
@@ -26,10 +42,14 @@ let index = 0, sim: Sim, started = false, speed = 1, attempt = 1
 let overlay = '', action = false, joystick = 0, captured: number | null = null
 let pressed = 0
 let last = performance.now(), accumulator = 0, elapsed = 0, toastUntil = 0
-let afterglow = 0
+let afterglow = 0, openedAt = 0
 let replay: { winner: Sim; frames: Tape } | undefined
 let complete: number[] = []
-try { complete = JSON.parse(localStorage.getItem('loopcrew-wins') || '[]') } catch { /* Storage can be unavailable. */ }
+try {
+  const saved: unknown = JSON.parse(localStorage.getItem('loopcrew-wins') || '[]')
+  // Ignore anything that is not a known level, in case the saved data is damaged.
+  if (Array.isArray(saved)) complete = levels.map((_, i) => i).filter(i => saved.includes(i))
+} catch { /* Storage can be unavailable. */ }
 try { sound.music = localStorage.getItem('loopcrew-music') !== 'off' } catch { /* Storage can be unavailable. */ }
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
@@ -265,6 +285,7 @@ function updateHud() {
 
 type Choice = [string, string, string, () => void, boolean?]
 function dialog(type: string, kicker: string, title: string, body: string, choices: Choice[], closable = false) {
+  if (!overlay) openedAt = performance.now()
   overlay = type
   clearInput()
   const modal = el('modal')
@@ -377,20 +398,24 @@ window.addEventListener('keydown', e => {
   if (e.altKey || e.metaKey || e.ctrlKey) return
   sound.unlock()
   const k = e.code
-  if (k === 'Space' || directions[k]) e.preventDefault()
+  // Space presses the focused dialog button, unless it is held or tapped again
+  // from ending the loop. Everywhere else it is a game key.
+  const press = overlay && !e.repeat && performance.now() - openedAt > 400
+  if ((k === 'Space' && !press) || directions[k]) e.preventDefault()
   if (e.repeat) return
   if (k === 'KeyM') { mute(); return }
   if (overlay) {
-    if (overlay === 'result') {
+    if (k === 'Tab') {
+      const buttons = [...el('modal').querySelectorAll<HTMLElement>('button:enabled, summary')]
+      const at = buttons.indexOf(document.activeElement as HTMLElement)
+      if (e.shiftKey && at <= 0) { buttons.at(-1)?.focus(); e.preventDefault() }
+      else if (!e.shiftKey && (at < 0 || at === buttons.length - 1)) { buttons[0]?.focus(); e.preventDefault() }
+    } else if (overlay === 'result') {
       if (k === 'KeyR' && sim.status !== 'won') retry()
       if (k === 'KeyK') keep()
     } else if (k === 'Escape') {
       if (sim.status === 'won' && !replay) result(false)
       else close()
-    } else if (k === 'Tab') {
-      const buttons = [...el('modal').querySelectorAll<HTMLButtonElement>('button:enabled, summary')]
-      if (e.shiftKey && document.activeElement === buttons[0]) { buttons.at(-1)?.focus(); e.preventDefault() }
-      if (!e.shiftKey && document.activeElement === buttons.at(-1)) { buttons[0]?.focus(); e.preventDefault() }
     }
     return
   }
