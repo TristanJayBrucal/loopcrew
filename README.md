@@ -34,7 +34,7 @@ The lights follow the beat. If your system asks for reduced motion, camera movem
 | --- | --- |
 | WASD or arrows | Move along the floor grid. W goes up-right, D down-right, S down-left and A up-left. Combine keys for diagonals. |
 | E | Interact with a nearby panel or take the loot. Plates respond to weight. |
-| Space | End the loop early, or skip a winning replay. |
+| Space | End the loop early, or skip a winning replay. In a dialog, press the selected button. |
 | K | Keep a finished recording when there is room. |
 | R | Retry the current loop with the same crew. |
 | F | Cycle through 1×, 2× and 4× speed. |
@@ -66,6 +66,8 @@ npm run test:browser
 The first command runs the headless Node tests. They play scripted input sequences for all five levels, compare complete states during deterministic replay and cover blocked paths, mismatched interactions, noise, alarms, timing, deletion and the clone limit. They do not require a browser or a GPU.
 
 The second command starts a temporary Vite server and drives a headless browser through Playwright. Windows uses installed Microsoft Edge by default. On other systems, install the browser once with `npx playwright install chromium`. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to select an installed browser. An optional `BASE_URL` can point to an already served build or an absolute file URL for the standalone version. Screenshots go into `screenshots/` or the directory set by `GAME_SHOTS`. Console errors and uncaught page exceptions fail the test.
+
+GitHub runs both commands on every pull request and before each publish. A failing test stops the site from updating.
 
 ## Project layout
 

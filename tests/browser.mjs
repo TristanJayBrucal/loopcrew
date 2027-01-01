@@ -87,6 +87,51 @@ async function touch() {
   console.log('Touch joystick, interaction and ending a loop passed')
 }
 
+async function dialogs() {
+  const page = await openGame({ width: 1280, height: 800 })
+  const focused = () => page.evaluate(() => document.activeElement.closest('#modal') && document.activeElement.id)
+  await page.keyboard.down('Space')
+  await page.keyboard.down('Space')
+  await page.keyboard.up('Space')
+  assert.equal(await page.locator('#app').getAttribute('data-state'), 'ended', 'Holding Space must not also press Keep')
+  // Both taps go out in one task, so a slow machine cannot stretch the gap.
+  await page.locator('#retry').click()
+  const blocked = await page.evaluate(() => [1, 2].map(() => !document.body.dispatchEvent(
+    new KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }))))
+  assert.deepEqual(blocked, [true, true], 'A double tap must not also press Keep')
+  const order = [await focused()]
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('Tab'); order.push(await focused()) }
+  assert.deepEqual(order, ['keep', 'retry', 'restart', 'keep'], 'Tab should stay inside the dialog')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await focused(), 'restart')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(450)
+  await page.keyboard.press('Space')
+  await page.locator('#app[data-clones="1"]').waitFor()
+
+  for (const [saved, marks] of [['null', 0], ['{"a":1}', 0], ['[0,0,"x",99]', 1], ['{', 0]]) {
+    await page.evaluate(value => localStorage.setItem('loopcrew-wins', value), saved)
+    await page.reload()
+    await page.locator('#app[data-state="ready"]').waitFor()
+    const arrow = await page.evaluate(() => { document.querySelector('#levels').click(); return document.querySelector('#level4 svg').innerHTML })
+    const icons = await page.locator('.level svg').evaluateAll(all => all.map(svg => svg.innerHTML))
+    assert.equal(icons.length, 5, 'Level select should open with saved data ' + saved)
+    assert.equal(icons.filter(i => i !== arrow).length, marks)
+  }
+  await page.close()
+
+  // This page reports errors on purpose, so it skips the shared error listeners.
+  const plain = await browser.newPage()
+  await plain.addInitScript(() => { HTMLCanvasElement.prototype.getContext = (get => function (type, ...rest) {
+    return type.startsWith('webgl') ? null : get.call(this, type, ...rest)
+  })(HTMLCanvasElement.prototype.getContext) })
+  await plain.goto(url)
+  await plain.getByRole('dialog', { name: 'Graphics unavailable' }).waitFor()
+  await capture(plain, 'no-webgl')
+  await plain.close()
+  console.log('Dialog keys, damaged saves and the WebGL message passed')
+}
+
 try {
   if (!url) {
     server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } })
@@ -100,6 +145,7 @@ try {
   })
   await keyboard()
   await touch()
+  await dialogs()
   await heist(browser, url, shots, errors)
   assert.deepEqual(errors, [])
   console.log('No browser errors. Screenshots saved in ' + shots)
