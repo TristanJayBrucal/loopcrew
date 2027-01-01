@@ -1,6 +1,7 @@
 import * as T from 'three'
 import type { Level, Point, Sensor } from './levels'
 import type { Actor, Sim } from './sim'
+import { Chips } from './effects'
 import { Parts, at, cyan, exitPad, floor, gem, mint, obstacles, plate, red, runner, shades, vault, yellow } from './models'
 
 const yaw = 33 * Math.PI / 180, pitch = 35 * Math.PI / 180
@@ -21,7 +22,13 @@ function glowMap() {
 }
 const gradient = glowMap()
 const loc = new T.Vector3()
-type Update = (s: Sim, now: number) => void
+type Update = (s: Sim, now: number, dt: number) => void
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+// Frame-rate independent easing toward a target.
+const ease = (from: number, to: number, rate: number, dt: number) => to + (from - to) * Math.exp(-rate * dt)
+const turn = (from: number, to: number, rate: number, dt: number) =>
+  ease(from, from + Math.atan2(Math.sin(to - from), Math.cos(to - from)), rate, dt)
+const confetti = [yellow, mint, cyan, 0xff88bb, 0xffffff]
 
 export class View {
   scene = new T.Scene()
@@ -32,6 +39,17 @@ export class View {
   width = 0
   height = 0
   updates: Update[] = []
+  chips = new Chips()
+  // Set by the game each frame. Beat falls from 1 to 0 after each strong beat.
+  beat = 0
+  urgent = false
+  private base = new T.Vector3()
+  private shake = 0
+  private last = 0
+  private loaded = -10
+  private born = -10
+  private time = 0
+  private prev = { sim: undefined as Sim | undefined, tick: 0, status: '', carrier: null as number | null, noises: 0 }
   el: HTMLElement
   labels: HTMLElement
 
@@ -55,7 +73,7 @@ export class View {
     sun.shadow.bias = -0.00028
     const rim = new T.DirectionalLight(0x76baff, 1.4)
     rim.position.set(4, 3, -8)
-    this.scene.add(sky, sun, sun.target, rim, this.stage)
+    this.scene.add(sky, sun, sun.target, rim, this.stage, this.chips.mesh)
     new ResizeObserver(() => this.resize()).observe(el)
   }
 
@@ -69,6 +87,7 @@ export class View {
     this.camera.position.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch))
       .multiplyScalar(32).add(center)
     this.camera.lookAt(center)
+    this.base.copy(this.camera.position)
     const scale = Math.min(this.width / (w * Math.cos(yaw) + d * Math.sin(yaw) + 1.4),
       this.height / ((w * Math.sin(yaw) + d * Math.cos(yaw)) * Math.sin(pitch) + 2.28))
     this.camera.right = this.width / (2 * scale)
@@ -131,7 +150,8 @@ export class View {
     const carried = gem()
     carried.scale.setScalar(0.6)
     this.stage.add(carried)
-    this.updates.push((sim, t) => {
+    let facing = 0, lean = 0, seen = false, appeared = -10, stride = 0, startled = -10
+    this.updates.push((sim, t, dt) => {
       const a = guard ? sim.guards[id] : id ? sim.clones[id - 1] : sim.player
       const hidden = !a || (!guard && id > 0 && Math.hypot(a.x - sim.player.x, a.z - sim.player.z) < 0.32)
       const confused = !!(a as Actor)?.confused
@@ -141,22 +161,59 @@ export class View {
       shadow.visible = shine.visible = !hidden
       ring.visible = !hidden && !confused
       carried.visible = !guard && sim.carrier === id && !hidden
-      if (hidden) { tag(this.level.start, 0, false); error(this.level.start, 0, false); return }
+      if (hidden) { seen = false; tag(this.level.start, 0, false); error(this.level.start, 0, false); return }
       const moving = guard ? sim.guards[id].route.length : (a as Actor).moving
+      const fresh = sim.tick < 2
+      if (!seen) {
+        seen = true
+        appeared = t
+        facing = Math.atan2(a.dx, a.dz)
+        // Clones peel away from the spawn point with a flicker of their color.
+        if (id && !guard && sim.tick < 90) this.chips.burst(a, { count: 7, color, y: 0.7, speed: 1, up: 1.2, life: 0.4 })
+      }
       const cycle = moving ? Math.sin(sim.tick * 0.316) : 0
       const h = sim.level.pads.some(p => Math.hypot(p.x - a.x, p.z - a.z) < 0.66) ? 0.175 : 0.035
       at(m.group, a, h)
-      m.group.rotation.y = Math.atan2(a.dx, a.dz)
-      m.body.position.y = moving ? Math.abs(cycle) * 0.072 : 0.015 * Math.sin(t * 2.5)
+      const alerted = guard && sim.guards[id].until >= 0
+      if (!alerted) startled = -10
+      else if (startled < 0) startled = t
+      facing = turn(facing, Math.atan2(a.dx, a.dz), 18, dt)
+      // Idle runners glance around. A confused clone shudders.
+      m.group.rotation.y = facing + (confused ? Math.sin(t * 21) * 0.14 :
+        moving || guard ? 0 : Math.sin(t * 0.9 + id * 2) * 0.16 * Number(!fresh || !id))
+      lean = ease(lean, moving ? 0.17 : 0, 12, dt)
+      m.body.rotation.x = lean
+      m.body.rotation.z = cycle * 0.045
+      const hop = alerted ? Math.max(0, Math.sin(Math.min(1, (t - startled) / 0.28) * Math.PI)) * 0.3 : 0
+      m.body.position.y = hop + (moving ? Math.abs(cycle) * 0.1 : 0.018 * Math.sin(t * 2.5 + id))
+      // Squash on landing, stretch in stride, and spring out of the floor at spawn.
+      const age = t - (id || guard ? appeared : this.born)
+      const grow = calm.matches ? 1 : age < 0.42 ? 1 - Math.exp(-age * 11) * Math.cos(age * 19) : 1
+      const stretch = moving ? (Math.abs(cycle) - 0.5) * 0.07 : 0.012 * Math.sin(t * 2.5 + id)
+      m.group.scale.set(grow * (1 - stretch * 0.6), Math.max(0.05, grow) * (1 + stretch), grow * (1 - stretch * 0.6))
+      m.arms.forEach((arm, i) => {
+        arm.rotation.x = moving ? (i ? -1 : 1) * cycle * 0.95 : 0.06 * Math.sin(t * 2.5 + i)
+        arm.rotation.z = (i ? 1 : -1) * (confused ? 0.9 + 0.3 * Math.sin(t * 24) : 0.08)
+      })
+      // Every footfall kicks up dust, and runners shed a little of their color.
+      const step = Math.floor(sim.tick * 0.316 / Math.PI)
+      if (moving && step !== stride && sim.status === 'running') {
+        this.chips.burst({ x: a.x - a.dx * 0.15, z: a.z - a.dz * 0.15 },
+          { count: 2, color: 0x8fa6cc, y: 0.06, speed: 0.5, up: 0.7, size: 0.045, life: 0.35, fall: 1.5 })
+        if (!guard) this.chips.burst(a, { count: 1, color, y: 0.55, speed: 0.15, up: 0.25, size: 0.055, life: 0.5, fall: 0 })
+      }
+      stride = step
+      ring.scale.setScalar(1 + (moving ? 0 : 0.06 * Math.sin(t * 4 + id)))
       m.legs.forEach((l, i) => {
-        l.position.z = (i ? 1 : -1) * cycle * 0.16
+        l.position.z = (i ? 1 : -1) * cycle * 0.2
         l.position.y = Math.max(0, (i ? 1 : -1) * cycle * 0.12)
       })
       at(shadow, a, h + 0.009)
       at(shine, a, h + 0.015)
       at(ring, a, h + 0.022)
       at(carried, a, h + 1.72)
-      carried.rotation.y = t
+      carried.rotation.y = t * 2.4
+      carried.position.y += 0.05 * Math.sin(t * 6)
       tag(a, h + (carried.visible ? 2.2 : 1.69), !confused && (!guard || sim.guards[id].until >= 0))
       error(a, 1.55, confused)
     })
@@ -187,19 +244,33 @@ export class View {
       this.stage.add(at(b.finish(), c))
       led = this.flare({ x: c.x, z: c.z + 0.52 }, red, 1.25, 1.25, 0.9)
     } else this.addRunner(index, true)
-    this.updates.push(sim => {
+    // A bright arc sweeps outward inside the cone. The cone itself is exact.
+    const wave = new T.BufferAttribute(new Float32Array((n + 1) * 3), 3)
+    const arc = new T.BufferGeometry()
+    arc.setAttribute('position', wave)
+    const scan = new T.Line(arc, new T.LineBasicMaterial({ color: 0xff8a98, transparent: true }))
+    scan.frustumCulled = false
+    this.stage.add(scan)
+    this.updates.push((sim, t) => {
       const g: Sensor = camera ? sim.level.cameras[index] : sim.guards[index]
-      field.visible = border.visible = !g.off || !sim.active(g.off)
+      field.visible = border.visible = scan.visible = !g.off || !sim.active(g.off)
       if (led) led.visible = field.visible
       if (!field.visible) return
+      const hunting = !camera && sim.guards[index].until >= 0
+      const sweep = t * (hunting ? 1.5 : 0.75) % 1
+      scan.material.opacity = 0.8 * (1 - sweep)
+      field.material.opacity = 0.38 + (hunting ? 0.1 : 0) + 0.05 * Math.sin(t * 3)
+      if (led) led.scale.setScalar(1.1 + 0.3 * Math.sin(t * 5))
       pos.setXYZ(0, g.x, 0.115, g.z)
       for (let i = 0; i <= n; i++) {
         const a = Math.atan2(g.dz, g.dx) + g.angle * Math.PI / 180 * (i / n - 0.5)
         const dx = Math.cos(a), dz = Math.sin(a)
         const r = sim.sightRange(g, dx, dz, g.range)
         pos.setXYZ(i + 1, g.x + dx * r, 0.115, g.z + dz * r)
+        const reach = Math.min(r, g.range * sweep)
+        wave.setXYZ(i, g.x + dx * reach, 0.12, g.z + dz * reach)
       }
-      pos.needsUpdate = true
+      pos.needsUpdate = wave.needsUpdate = true
     })
   }
 
@@ -212,6 +283,9 @@ export class View {
     this.labels.replaceChildren()
     this.updates = []
     this.level = level
+    this.chips.clear()
+    this.loaded = this.time
+    this.prev.sim = undefined
     this.stage.add(floor(level), obstacles(level), at(exitPad(), level.exit), at(vault(), level.loot))
     this.resize()
     this.renderer.shadowMap.needsUpdate = true
@@ -220,29 +294,62 @@ export class View {
     this.stage.add(loot)
     const sparkle = this.flare(level.loot, 0xffba13, 0.95, 2.35, 0.62)
     const lootPool = this.pool(level.loot, 0xffa000, 3.3, 0.54)
-    this.pool(level.exit, mint, 3.7, 0.48, 0.083)
+    const exitPool = this.pool(level.exit, mint, 3.7, 0.48, 0.083)
+    // Rings climb from the exit once someone is carrying the loot.
+    const beacons = [0, 1, 2].map(() => {
+      const b = new Parts()
+      b.ring(0, 0, 0, 0.72, 0.05, mint)
+      const ring = b.finish(0.8, false)
+      this.stage.add(at(ring, level.exit))
+      return ring
+    })
     const lootTag = this.tag('Loot', yellow), exitTag = this.tag('Exit', mint)
     this.updates.push((s, t) => {
       loot.visible = sparkle.visible = s.carrier === null
       lootPool.visible = loot.visible
       loot.position.y = 1.015 + 0.068 * Math.sin(t * 2.5)
-      loot.rotation.y = t * 0.72
+      loot.rotation.y = t * 1.1
+      sparkle.scale.setScalar(2.2 + 0.28 * Math.sin(t * 4) + 0.35 * this.beat)
+      exitPool.material.opacity = 0.48 + (s.carrier === null ? 0 : 0.35 * this.beat)
+      beacons.forEach((ring, i) => {
+        const k = (t * 0.7 + i / 3) % 1
+        ring.visible = s.carrier !== null
+        ring.position.y = 0.12 + k * 1.5
+        ring.scale.setScalar(1 - k * 0.75)
+      })
       lootTag(level.loot, 1.68, loot.visible && idle(s, level.loot))
       exitTag(level.exit, 0.98, idle(s, level.exit))
     })
+    const lamps: [T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>, number][] = []
     level.tiles.forEach((row, z) => [...row].forEach((ch, x) => {
       if (ch !== '.') this.pool({ x, z }, 0, 2.18, 0.66, 0.016)
-      if (!z && x % 3 === 1) this.pool({ x, z }, 0x368eff, 2.6, 0.4)
-      if (!x && z % 3 === 1) this.pool({ x, z }, 0x368eff, 2.6, 0.35)
+      if (!z && x % 3 === 1) lamps.push([this.pool({ x, z }, 0x368eff, 2.6, 0.4), x])
+      if (!x && z % 3 === 1) lamps.push([this.pool({ x, z }, 0x368eff, 2.6, 0.35), -z])
     }))
+    // Wall lamps breathe with the music and turn red as time runs out.
+    const blue = new T.Color(0x368eff), alarm = new T.Color(0xff2c4c)
+    let heat = 0
+    this.updates.push((s, t, dt) => {
+      heat = ease(heat, this.urgent || s.status === 'alarm' ? 1 : 0, 6, dt)
+      for (const [lamp, offset] of lamps) {
+        lamp.material.color.lerpColors(blue, alarm, heat)
+        lamp.material.opacity = 0.3 + 0.1 * Math.sin(t * 2 - offset * 0.55) + 0.28 * this.beat
+      }
+    })
     level.pads.forEach(p => {
       const on = at(plate(true), p), off = at(plate(false), p)
       const tag = this.tag('Plate', cyan)
       this.stage.add(on, off)
       const aura = this.pool(p, cyan, 3.2, 0.42)
-      this.updates.push((s, t) => {
+      let down = false, sink = 0
+      this.updates.push((s, t, dt) => {
         on.visible = s.active(p.id)
         off.visible = !on.visible
+        if (on.visible && !down) this.chips.burst(p, { count: 14, color: [cyan, mint], y: 0.2, speed: 2.2, up: 1.6 })
+        down = on.visible
+        sink = ease(sink, down ? 1 : 0, 16, dt)
+        on.position.y = off.position.y = -0.045 * sink
+        aura.scale.setScalar(1 + (down ? 0.22 * this.beat : 0))
         aura.material.opacity = 0.49 + 0.12 * Math.sin(t * 3)
         tag(p, 1.03, idle(s, p))
       })
@@ -261,10 +368,20 @@ export class View {
       this.stage.add(door)
       const pool = this.pool(p, red, 3.4, 0.5, 0.098), glow = this.flare(p, red, 1.08, 2.3, 0.42)
       const tag = this.tag('', red, 'lock')
-      this.updates.push(s => {
-        door.visible = glow.visible = !d.needs.every(id => s.active(id))
-        pool.material.color.set(door.visible ? red : mint)
-        tag(p, 1.48, door.visible)
+      let slide = 0, was = false
+      this.updates.push((s, _, dt) => {
+        // The shutter drops into the floor. Collision already follows the signal.
+        const open = d.needs.every(id => s.active(id))
+        if (open && !was) for (const side of [-0.5, 0, 0.5])
+          this.chips.burst({ x: p.x, z: p.z + side * d.size }, { count: 7, color: [red, 0xffb54d], y: 0.15, speed: 1.5, up: 2.4 })
+        was = open
+        slide = ease(slide, open ? 1 : 0, 15, dt)
+        door.visible = slide < 0.985
+        door.position.y = -1.32 * slide
+        glow.visible = !open
+        glow.material.opacity = 0.36 + 0.2 * this.beat
+        pool.material.color.set(open ? mint : red)
+        tag(p, 1.48, !open)
       })
     })
     level.panels.forEach(p => {
@@ -276,8 +393,12 @@ export class View {
       this.stage.add(at(b.finish(), p))
       const pool = this.pool(p, 0xb049ff, 2.3, 0.44)
       const tag = this.tag(panelNames[p.kind], 0xe7beff)
-      this.updates.push(s => {
+      let was = false
+      this.updates.push((s, t) => {
         const on = s.active(p.id)
+        if (on && !was) this.chips.burst(p, { count: 16, color: [0xc396ff, mint], y: 0.65, speed: 1.9, up: 2.4 })
+        was = on
+        pool.scale.setScalar(on ? 1.25 + 0.2 * Math.sin(t * 9) : 1 + 0.06 * Math.sin(t * 3))
         pool.material.color.set(on ? mint : 0xb049ff)
         const remaining = p.duration ? ((s.signals[p.id] - s.tick) / 60).toFixed(1) + 's' : 'Off'
         const avoidSpawn = p.kind === 'laser' || p.kind === 'camera'
@@ -291,7 +412,20 @@ export class View {
       const beam = b.finish()
       const g = this.pool({ x: l.x, z: (l.z + l.end.z) / 2 }, red, 2.45, 0.45)
       this.stage.add(beam)
-      this.updates.push(s => { beam.visible = g.visible = !s.active(l.off) })
+      const spark = this.flare(l, red, 0.5, 0.9, 0.9)
+      let was = true
+      this.updates.push((s, t) => {
+        const on = !s.active(l.off)
+        beam.visible = g.visible = spark.visible = on
+        if (!on && was) for (let i = 0; i <= 4; i++)
+          this.chips.burst({ x: l.x + (l.end.x - l.x) * i / 4, z: l.z + (l.end.z - l.z) * i / 4 },
+            { count: 5, color: red, y: 0.5, speed: 0.9, up: 1 })
+        was = on
+        // A hot spot races along the beams.
+        const k = 0.5 - 0.5 * Math.cos(t * 3.2)
+        spark.position.set(l.x + (l.end.x - l.x) * k, 0.5, l.z + (l.end.z - l.z) * k)
+        g.material.opacity = 0.42 + 0.08 * Math.sin(t * 7)
+      })
     })
     level.cameras.forEach((_, i) => this.sensor(i, true))
     level.guards.forEach((_, i) => this.sensor(i, false))
@@ -313,8 +447,48 @@ export class View {
     }
   }
 
+  // Compare with the last frame and celebrate whatever changed.
+  private react(s: Sim, t: number) {
+    const p = this.prev
+    const rewound = s !== p.sim || s.tick < p.tick
+    if (rewound) {
+      this.born = t
+      this.chips.burst(s.level.start, { count: 18, color: [yellow, 0xffffff], y: 0.1, speed: 1.7, up: 3, life: 0.5 })
+    } else {
+      if (s.carrier !== null && p.carrier === null) {
+        this.chips.burst(s.level.loot, { count: 34, color: [yellow, 0xffffcc, 0xff9c1a], y: 1, speed: 2.4, up: 3.2, size: 0.075, life: 0.9 })
+        this.shake = Math.max(this.shake, 0.06)
+      }
+      if (s.noises.length > p.noises) {
+        const noise = s.noises.at(-1)!
+        this.chips.burst(noise, { count: 14, color: red, y: 0.9, speed: 2, up: 2 })
+        this.shake = Math.max(this.shake, 0.05)
+      }
+      if (s.status === 'won' && p.status === 'running')
+        for (let i = 0; i < 4; i++)
+          this.chips.burst(s.level.exit, { count: 34, color: confetti, y: 0.4, speed: 1.2 + i, up: 6 + i, size: 0.085, life: 2.2, fall: 7 })
+      if (s.status === 'alarm' && p.status === 'running') this.shake = 0.26
+    }
+    Object.assign(p, { sim: s, tick: s.tick, status: s.status, carrier: s.carrier, noises: s.noises.length })
+  }
+
   render(s: Sim, t: number) {
-    for (const update of this.updates) update(s, t)
+    const dt = Math.max(0, Math.min(0.1, t - this.last))
+    this.last = this.time = t
+    this.react(s, t)
+    // Push in on a new level, then drift, and jolt when something goes wrong.
+    this.shake = this.shake < 0.002 ? 0 : this.shake * Math.exp(-7 * dt)
+    const still = calm.matches
+    const k = still ? 0 : this.shake
+    const drift = still ? 0 : 0.045
+    this.camera.position.copy(this.base)
+    this.camera.translateX(Math.sin(t * 47) * k + Math.sin(t * 0.43) * drift)
+    this.camera.translateY(Math.cos(t * 39) * k + Math.sin(t * 0.31) * drift)
+    this.camera.zoom = still ? 1 : 1 - 0.13 * Math.exp(-4.5 * Math.max(0, t - this.loaded))
+    this.camera.updateProjectionMatrix()
+    this.camera.updateMatrixWorld()
+    for (const update of this.updates) update(s, t, dt)
+    this.chips.update(dt)
     this.renderer.render(this.scene, this.camera)
   }
 }

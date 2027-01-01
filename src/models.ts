@@ -239,8 +239,6 @@ export function runner(color: number, ghost = false, guard = false) {
   b.box(0, 0.954, 0.225, 0.664, 0.36, 0.306, black, false, 0, 0.112)
   for (const i of [-1, 1]) {
     b.box(0.127 * i, 0.959, 0.381, 0.059, 0.123, 0.028, guard ? red : ghost ? color : 0xfffada, true, 0, 0.012)
-    b.box(i * 0.292, 0.59, 0, 0.16, 0.3, 0.215, c, false, 0, 0.063)
-    b.box(i * 0.289, 0.443, 0.034, 0.172, 0.174, 0.211, black, false, 0, 0.055)
   }
   if (guard) {
     b.box(0, 1.217, 0.068, 0.795, 0.152, 0.825, dark, false, 0, 0.048)
@@ -249,6 +247,16 @@ export function runner(color: number, ghost = false, guard = false) {
     b.box(0, 1.284, -0.065, 0.071, 0.013, 0.348, 0xffffff, true)
   }
   const body = b.finish(ghost ? 0.67 : 1, false)
+  // Arms hang from the shoulder so they can swing against the legs.
+  const arms = [-1, 1].map(i => {
+    const arm = new Parts()
+    arm.box(0, -0.13, 0, 0.16, 0.3, 0.215, c, false, 0, 0.063)
+    arm.box(0, -0.277, 0.034, 0.172, 0.174, 0.211, black, false, 0, 0.055)
+    const mesh = arm.finish(ghost ? 0.67 : 1, false)
+    mesh.position.set(i * 0.292, 0.72, 0)
+    return mesh
+  })
+  body.add(...arms)
   const legs = [-1, 1].map(i => {
     const leg = new Parts()
     leg.box(0, 0.236, 0, 0.178, 0.28, 0.199, black, false, 0, 0.026)
@@ -260,7 +268,7 @@ export function runner(color: number, ghost = false, guard = false) {
   })
   const group = new T.Group()
   group.add(body, ...legs)
-  return { group, body, legs }
+  return { group, body, arms, legs }
 }
 
 export function at<TObj extends T.Object3D>(o: TObj, p: Point, y = 0) {
