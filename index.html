@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#090d18">
+  <title>LOOPCREW · A time-loop heist</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090e18'/%3E%3Cpath fill='%23ffda34' d='M2 16 13 5h7L9 16l6 11H8zm11 0L24 5h7L20 16l6 11h-7z'/%3E%3C/svg%3E">
+</head>
+<body>
+<main id="app">
+  <header>
+    <div class="logo" aria-label="Loopcrew">
+      <svg viewBox="0 0 44 32" aria-hidden="true"><path d="M0 16 16 1h11L11 16l10 15H10zm17 0L33 1h11L28 16l10 15H27z"/></svg>
+      <strong>LOOP<span>CREW</span></strong>
+    </div>
+    <div id="clock">
+      <div><i data-icon="timer"></i><b id="seconds">20</b><b id="ms">.00</b></div>
+      <div id="meter"><span></span></div>
+    </div>
+    <nav>
+      <button id="levels" aria-label="Levels" title="Choose level"><i data-icon="grid"></i><span>Levels</span></button>
+      <em></em>
+      <button id="sound" aria-label="Mute sound" title="Sound (M)"><i data-icon="volume"></i></button>
+      <button id="help" aria-label="How to play" title="How to play (?)"><i data-icon="help"></i></button>
+      <button id="pause" aria-label="Pause" title="Pause (Esc)"><i data-icon="pause"></i></button>
+    </nav>
+  </header>
+  <section id="field">
+    <div id="arena" role="img" aria-label="Isometric heist floor"></div>
+    <div id="mission">
+      <div class="eyebrow"><span></span>Level <b id="levelNum"></b><small>/ 05</small></div>
+      <h1 id="name"></h1>
+      <div id="objective"><i data-icon="diamond"></i><span>Steal the loot and reach the exit</span></div>
+    </div>
+    <div id="replaying" hidden><i data-icon="play"></i>Heist replay</div>
+    <div id="toast" role="status"></div>
+    <div class="touch">
+      <div id="stick" aria-label="Move joystick"><div></div></div>
+      <button id="action" aria-label="Interact">E</button>
+    </div>
+    <aside id="hint"><i data-icon="bulb"></i><span></span></aside>
+  </section>
+  <footer>
+    <div id="dock">
+      <div class="crew">
+        <div class="sub"><i data-icon="crew"></i>Clones <span id="total">0 / 5</span></div>
+        <div id="slots"></div>
+      </div>
+      <div id="timeline">
+        <div class="sub"><i data-icon="loop"></i><strong id="loop"></strong><span id="runState"></span></div>
+        <div class="track"><canvas id="tracks" aria-label="Clone movement and action timeline"></canvas><div id="cursor"></div></div>
+        <div id="scale"></div>
+      </div>
+      <div class="actions">
+        <button id="speed" title="Fast-forward (F)" aria-label="Fast-forward"><i data-icon="speed"></i><span>1×</span></button>
+        <button id="end" title="End current loop (Space)"><i data-icon="stop"></i><span>End loop</span><kbd>Space</kbd></button>
+      </div>
+    </div>
+    <div class="keys">
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span>
+      <span><kbd>E</kbd> Interact</span>
+      <span><kbd>R</kbd> Retry</span>
+      <span><kbd>F</kbd> Fast-forward</span>
+      <span><kbd>Esc</kbd> Pause</span>
+    </div>
+  </footer>
+  <div id="shade" hidden><section role="dialog" aria-modal="true" aria-labelledby="modalTitle" id="modal"></section></div>
+</main>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

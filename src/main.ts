@@ -1,0 +1,467 @@
+import './style.css'
+import { levels } from './levels'
+import { Sim, Key, HZ, LIMIT, type Tape } from './sim'
+import { View } from './view'
+import { Sound } from './audio'
+import { shades } from './models'
+import { icon } from './icons'
+
+const el = (id: string) => document.getElementById(id)!
+const app = el('app')
+const track = el('tracks') as HTMLCanvasElement
+const ctx = track.getContext('2d')!
+const sound = new Sound()
+const view = new View(el('arena'))
+const colors = shades.map(n => '#' + n.toString(16).padStart(6, '0'))
+const number = (n: number) => String(n).padStart(2, '0')
+const setText = (e: Element, value: string) => { if (e.textContent !== value) e.textContent = value }
+document.querySelectorAll<HTMLElement>('[data-icon]').forEach(i => { i.innerHTML = icon(i.dataset.icon!) })
+
+const directions: Record<string, number> = {
+  KeyW: Key.Up, ArrowUp: Key.Up, KeyA: Key.Left, ArrowLeft: Key.Left,
+  KeyS: Key.Down, ArrowDown: Key.Down, KeyD: Key.Right, ArrowRight: Key.Right,
+}
+const keys = new Set<string>()
+let index = 0, sim: Sim, started = false, speed = 1, attempt = 1
+let overlay = '', action = false, joystick = 0, captured: number | null = null
+let pressed = 0
+let last = performance.now(), accumulator = 0, elapsed = 0, toastUntil = 0
+let replay: { winner: Sim; frames: Tape } | undefined
+let complete: number[] = []
+try { complete = JSON.parse(localStorage.getItem('loopcrew-wins') || '[]') } catch { /* Storage can be unavailable. */ }
+
+function clearInput() {
+  keys.clear()
+  pressed = 0
+  action = false
+  joystick = 0
+  captured = null
+  el('stick').firstElementChild!.removeAttribute('style')
+}
+function toast(message = '', seconds = 1.5) {
+  el('toast').textContent = message
+  toastUntil = elapsed + seconds
+}
+function setSpeed(value: number) {
+  speed = value
+  el('speed').classList.toggle('fast', value !== 1)
+  el('speed').lastElementChild!.textContent = value + '×'
+}
+function start() {
+  if (!started) {
+    started = true
+    last = performance.now()
+    accumulator = 0
+    sound.play('start')
+  }
+}
+function close() {
+  overlay = ''
+  el('shade').hidden = true
+  el('modal').replaceChildren()
+  clearInput()
+  last = performance.now()
+}
+function reset() {
+  close()
+  replay = undefined
+  started = false
+  accumulator = 0
+  app.dataset.action = ''
+  setSpeed(1)
+  toast()
+  el('replaying').hidden = true
+  el('end').querySelector('span')!.textContent = 'End loop'
+  refreshCrew()
+  updateHud()
+}
+function selectLevel(i: number) {
+  index = i
+  sim = new Sim(levels[i])
+  attempt = 1
+  view.load(sim.level)
+  el('levelNum').textContent = number(i + 1)
+  el('name').textContent = sim.level.name
+  el('scale').innerHTML = Array.from({length: 5}, (_, n) =>
+    '<span>' + (n * sim.duration / HZ / 4) + 's</span>').join('')
+  reset()
+}
+function retry() {
+  if (replay) { stopReplay(); return }
+  sim.retry()
+  sound.play('reset')
+  reset()
+}
+function restart() {
+  sim.restart()
+  attempt = 1
+  sound.play('reset')
+  reset()
+}
+function keep() {
+  if (!sim.keep()) return
+  sound.play('keep')
+  attempt++
+  reset()
+}
+function end() {
+  if (replay) { stopReplay(); return }
+  if (!sim.tick) sim.step(0)
+  sim.end()
+  result()
+}
+function cycleSpeed() {
+  setSpeed(speed === 1 ? 2 : speed === 2 ? 4 : 1)
+  start()
+}
+function watch() {
+  replay = { winner: sim, frames: sim.record }
+  sim = new Sim(sim.level, sim.tapes)
+  close()
+  setSpeed(1)
+  toast()
+  accumulator = 0
+  started = true
+  el('replaying').hidden = false
+  el('end').querySelector('span')!.textContent = 'Skip replay'
+}
+function stopReplay() {
+  sim = replay!.winner
+  replay = undefined
+  el('replaying').hidden = true
+  el('end').querySelector('span')!.textContent = 'End loop'
+  result(false)
+}
+
+function refreshCrew() {
+  el('slots').replaceChildren()
+  el('total').textContent = sim.tapes.length + ' / ' + LIMIT
+  el('loop').textContent = 'Loop ' + number(attempt)
+  for (let i = 0; i < LIMIT; i++) {
+    const tape = sim.tapes[i]
+    const slot = document.createElement(tape ? 'button' : 'span')
+    if (tape) {
+      slot.textContent = String(i + 1)
+      slot.style.color = colors[i]
+      slot.title = 'Delete clone ' + (i + 1) + ' · ' + (tape.length / HZ).toFixed(2) + 's'
+      slot.setAttribute('aria-label', 'Delete clone ' + (i + 1))
+      slot.onclick = () => {
+        if (overlay || replay) return
+        dialog('delete', 'Crew management', 'Delete clone ' + (i + 1) + '?',
+          '<p>This restarts the current loop. Other clones keep their recordings and may lose their timing.</p>', [
+            ['delete', 'Delete clone', 'trash', () => { sim.remove(i); reset() }], ['cancel', 'Cancel', '', close],
+          ], true)
+      }
+    } else slot.innerHTML = icon('clone')
+    el('slots').append(slot)
+  }
+}
+
+function timeline() {
+  const w = track.clientWidth, h = track.clientHeight
+  if (track.width !== w * 2 || track.height !== h * 2) {
+    track.width = w * 2
+    track.height = h * 2
+  }
+  ctx.setTransform(2, 0, 0, 2, 0, 0)
+  ctx.clearRect(0, 0, w, h)
+  for (let i = 0; i <= sim.duration / HZ * 4; i++) {
+    ctx.fillStyle = i % 4 === 0 ? '#46536b' : '#29364c'
+    const size = i % 4 === 0 ? h * 0.73 : h * 0.34
+    ctx.fillRect(i * w * HZ / sim.duration / 4, (h - size) / 2, 1, size)
+  }
+  const unit = w / sim.duration, rows = sim.tapes.length + 1
+  const dh = h / rows
+  const draw = (tape: Tape, row: number, color: string, stop = -1) => {
+    const y = row * dh
+    ctx.fillStyle = color
+    ctx.globalAlpha = 0.28
+    ctx.fillRect(0, y, tape.length * unit, dh - 0.55)
+    ctx.globalAlpha = 1
+    let from = -1
+    for (let i = 0; i <= tape.length; i++) {
+      const f = tape[i]
+      if (f && (f.input & 15)) {
+        if (from < 0) from = i
+      } else if (from >= 0) {
+        ctx.fillRect(from * unit, y + dh * 0.16, (i - from) * unit, dh * 0.63)
+        from = -1
+      }
+      if (f?.result) {
+        ctx.fillStyle = '#fff'
+        ctx.fillRect(i * unit, y, 3, dh)
+        ctx.fillStyle = color
+      }
+    }
+    if (stop >= 0) {
+      ctx.fillStyle = '#ff4966'
+      ctx.fillRect(stop * unit, y, Math.max(4, (sim.tick - stop) * unit), dh)
+    }
+  }
+  sim.tapes.forEach((t, i) => draw(t, i, colors[i], sim.clones[i].stoppedAt))
+  draw(sim.record, rows - 1, '#ffda36')
+  el('cursor').style.left = 100 * sim.tick / sim.duration + '%'
+}
+
+const interactions = { decoy: 'Trigger decoy', camera: 'Disable camera', timer: 'Start vault timer', laser: 'Disable laser' }
+function hint() {
+  const target = sim.target()
+  if (replay) return 'Watching your winning run with every clone.'
+  if (sim.carrier !== null) return sim.carrier ? 'Your clone has the loot. Keep its route clear.' : 'Loot secured. Move onto the green exit.'
+  if (target === 'loot') return 'Press E to grab the loot.'
+  if (target) return sim.active(target.id) ? 'Switch active.' : 'Press E · ' + interactions[target.kind]
+  if (sim.level.pads.some(p => Math.hypot(p.x - sim.player.x, p.z - sim.player.z) <= 0.56))
+    return 'Plate active. End the loop and choose Keep to leave a clone here.'
+  if (index === 0) return sim.clones.length
+    ? 'Cross the open door and press E beside the loot.'
+    : !started && !matchMedia('(pointer:coarse), (max-width:760px)').matches
+      ? 'Hold W to reach the blue plate, then end the loop to create a clone.'
+      : 'Stand on the blue plate, then end the loop to create a clone.'
+  return sim.level.hint
+}
+function updateHud() {
+  const ticks = Math.max(0, sim.duration - sim.tick)
+  const time = Math.ceil(100 * ticks / HZ)
+  setText(el('seconds'), number(Math.floor(time / 100)))
+  setText(el('ms'), '.' + number(time % 100))
+  el('clock').classList.toggle('late', ticks <= HZ * 5)
+  el('meter').firstElementChild!.setAttribute('style', 'transform:scaleX(' + ticks / sim.duration + ')')
+  setText(el('runState'), replay ? 'Replay' : started ? 'Recording' : 'Ready')
+  setText(el('objective').lastElementChild!, sim.carrier === null ? 'Steal the loot and reach the exit' : 'Reach the exit with the loot')
+  setText(el('hint').lastElementChild!, hint())
+  if (elapsed > toastUntil && el('toast').textContent) toast()
+  for (const a of sim.clones) {
+    const slot = el('slots').children[a.id - 1] as HTMLElement
+    slot.style.color = a.confused ? '#ff5272' : colors[a.id - 1]
+    setText(slot, a.confused ? '!' : String(a.id))
+  }
+  const state = overlay && overlay !== 'result' ? 'paused' : replay ? 'replay' :
+    sim.status !== 'running' ? sim.status : started ? 'running' : 'ready'
+  Object.assign(app.dataset, {
+    state, tick: sim.tick, x: sim.player.x, z: sim.player.z, clones: sim.clones.length,
+    cloneZ: sim.clones[0]?.z ?? '', level: index + 1, carrier: sim.carrier ?? '',
+  })
+  timeline()
+}
+
+type Choice = [string, string, string, () => void, boolean?]
+function dialog(type: string, kicker: string, title: string, body: string, choices: Choice[], closable = false) {
+  overlay = type
+  clearInput()
+  const modal = el('modal')
+  modal.innerHTML = '<div class="eyebrow">' + kicker + '</div><h2 id="modalTitle">' + title + '</h2>' + body
+  for (const [id, label, glyph, cb, disabled] of choices) {
+    const button = document.createElement('button')
+    button.id = id
+    button.disabled = !!disabled
+    button.innerHTML = (glyph ? icon(glyph) : '') + label
+    if (type === 'levels') button.className = 'level' + (id === 'level' + index ? ' current' : '')
+    else if (!modal.querySelector('.primary') && !disabled) button.className = 'primary'
+    button.onclick = cb
+    modal.append(button)
+  }
+  if (closable) {
+    const button = document.createElement('button')
+    button.setAttribute('aria-label', 'Close')
+    button.className = 'close'
+    button.innerHTML = icon('close')
+    button.onclick = close
+    modal.append(button)
+  }
+  el('shade').hidden = false
+  modal.scrollTop = 0
+  modal.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
+  updateHud()
+}
+const resetChoice: Choice = ['restart', 'Restart level', 'loop', restart]
+function result(chime = true) {
+  const win = sim.status === 'won', alarm = sim.status === 'alarm'
+  if (win && !complete.includes(index)) {
+    complete.push(index)
+    try { localStorage.setItem('loopcrew-wins', JSON.stringify(complete)) } catch { /* Optional persistence. */ }
+  }
+  if (chime) sound.play(win ? 'won' : alarm ? 'alarm' : 'end')
+  const full = sim.tapes.length >= LIMIT
+  const label = 'Level ' + number(index + 1) + ' &nbsp; / &nbsp; ' + sim.level.name
+  const details = (sim.tick / HZ).toFixed(2) + 's &nbsp; · &nbsp; ' + sim.tapes.length + ' clone' + (sim.tapes.length === 1 ? '' : 's')
+  const next = index + 1 < levels.length
+  if (win) {
+    dialog('result', label, !next && complete.length === 5 ? 'All heists complete' : 'Heist complete',
+      '<p>Loot extracted &nbsp; · &nbsp; ' + details + '</p>', [
+        next ? ['next', 'Next level', 'arrow', () => selectLevel(index + 1)] : ['all', 'Level select', 'grid', levelMenu],
+        ['watch', 'Watch full replay', 'play', watch], resetChoice,
+      ])
+  } else {
+    const message = full ? 'Crew full. Retry and delete a clone to make room.' :
+      'Keep this recording to create a clone, or retry with the current crew.'
+    dialog('result', label, alarm ? '<span class="danger">Alarm triggered</span>' : sim.reason,
+      '<p>' + (alarm ? sim.reason + '. ' : '') + message + '</p>', [
+        ['keep', full ? 'Crew full' : 'Keep · ' + (sim.tick / HZ).toFixed(2) + 's', 'plus', keep, full],
+        ['retry', 'Retry', 'loop', retry], resetChoice,
+      ])
+  }
+}
+function levelMenu() {
+  const wasWon = sim.status === 'won'
+  dialog('levels', 'Loopcrew', 'Select level',
+    '<p>Switching levels starts a new crew.</p>', levels.map((l, i) => [
+      'level' + i, '<span>' + number(i + 1) + '</span>' + l.name + icon(complete.includes(i) ? 'check' : 'arrow'),
+      '', () => selectLevel(i),
+    ]), !wasWon)
+}
+function mute() {
+  const enabled = sound.toggle()
+  el('sound').innerHTML = icon(enabled ? 'volume' : 'muted')
+  el('sound').setAttribute('aria-label', enabled ? 'Mute sound' : 'Enable sound')
+  if (overlay === 'paused') pause()
+}
+function pause() {
+  dialog('paused', sim.level.name, 'Paused', '', [
+    ['resume', 'Resume', 'play', close],
+    ...(replay ? [['skip', 'Skip replay', 'speed', stopReplay] as Choice] :
+      [['retry', 'Retry loop', 'loop', retry] as Choice, resetChoice]),
+    ['audio', sound.enabled ? 'Mute sound' : 'Enable sound', sound.enabled ? 'volume' : 'muted', mute],
+  ], true)
+}
+function help() {
+  dialog('help', 'Field guide', 'How to play',
+    '<p>Move with WASD, arrows or the joystick. W moves up-right and D moves down-right. Press E near a switch or the diamond. Carry the loot onto the green exit.</p>' +
+    '<p>The clock starts on your first input. End early with Space. Choose Keep to replay your movements as a clone. It stays where you stopped. Select a numbered clone to delete it.</p>' +
+    '<p>Changed actions and blocked routes turn clones red. Their noise attracts guards. A red beam or a sighting of anyone ends the loop.</p>' +
+    '<p>Timeline bars show movement. White marks show interactions. Press F to cycle through 1×, 2× and 4× speed.</p>' +
+    '<details><summary>Show hints for ' + sim.level.name + '</summary><ol>' +
+    sim.level.guide.map(s => '<li>' + s + '</li>').join('') + '</ol></details>',
+    [['back', 'Got it', 'check', close]], true)
+}
+
+for (const [id, fn] of Object.entries({ levels: levelMenu, help, pause, end, sound: mute, speed: cycleSpeed })) {
+  el(id).onclick = () => { if (!overlay) fn() }
+}
+document.addEventListener('pointerdown', () => sound.unlock(), { passive: true })
+document.addEventListener('click', e => {
+  if ((e.target as Element).closest('button')) sound.play('click')
+})
+window.addEventListener('keydown', e => {
+  if (e.altKey || e.metaKey || e.ctrlKey) return
+  sound.unlock()
+  const k = e.code
+  if (k === 'Space' || directions[k]) e.preventDefault()
+  if (e.repeat) return
+  if (k === 'KeyM') { mute(); return }
+  if (overlay) {
+    if (overlay === 'result') {
+      if (k === 'KeyR' && sim.status !== 'won') retry()
+      if (k === 'KeyK') keep()
+    } else if (k === 'Escape') {
+      if (sim.status === 'won' && !replay) result(false)
+      else close()
+    } else if (k === 'Tab') {
+      const buttons = [...el('modal').querySelectorAll<HTMLButtonElement>('button:enabled, summary')]
+      if (e.shiftKey && document.activeElement === buttons[0]) { buttons.at(-1)?.focus(); e.preventDefault() }
+      if (!e.shiftKey && document.activeElement === buttons.at(-1)) { buttons[0]?.focus(); e.preventDefault() }
+    }
+    return
+  }
+  if (k === 'Escape' || k === 'KeyP') pause()
+  else if (k === 'Slash') help()
+  else if (k === 'Space') end()
+  else if (k === 'KeyF') cycleSpeed()
+  else if (k === 'KeyR') retry()
+  else if (!replay && (directions[k] || k === 'KeyE')) {
+    if (k === 'KeyE') action = true
+    else {
+      keys.add(k)
+      pressed |= directions[k]
+    }
+    start()
+  }
+})
+window.addEventListener('keyup', e => keys.delete(e.code))
+function autoPause() {
+  clearInput()
+  if (!overlay && started) pause()
+}
+window.addEventListener('blur', autoPause)
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause() })
+
+const stick = el('stick')
+function steer(e: PointerEvent) {
+  if (captured !== e.pointerId) return
+  const box = stick.getBoundingClientRect()
+  const x = e.clientX - box.left - box.width / 2, y = e.clientY - box.top - box.height / 2
+  const length = Math.hypot(x, y), factor = Math.min(1, box.width * 0.29 / (length || 1))
+  stick.firstElementChild!.setAttribute('style', 'transform:translate(' + x * factor + 'px,' + y * factor + 'px)')
+  if (length < box.width * 0.09) { joystick = 0; return }
+  const angle = Math.atan2(y / 0.574, x) - 33 * Math.PI / 180
+  const sectors = [8, 10, 2, 6, 4, 5, 1, 9]
+  joystick = sectors[(Math.round(angle * 4 / Math.PI) + 8) % 8]
+  start()
+}
+stick.onpointerdown = e => {
+  if (overlay || replay) return
+  captured = e.pointerId
+  stick.setPointerCapture(captured)
+  steer(e)
+}
+stick.onpointermove = steer
+stick.onlostpointercapture = e => {
+  if (captured !== e.pointerId) return
+  captured = null
+  joystick = 0
+  stick.firstElementChild!.removeAttribute('style')
+}
+el('action').onpointerdown = e => {
+  e.preventDefault()
+  if (!overlay && !replay) { action = true; start() }
+}
+
+function tick() {
+  let input = joystick | pressed
+  pressed = 0
+  for (const k of keys) input |= directions[k] || 0
+  if (action) input |= Key.Act
+  action = false
+  const wasOpen = sim.level.doors.every(d => d.needs.every(id => sim.active(id)))
+  const loot = sim.carrier, count = sim.noises.length
+  sim.step(replay ? replay.frames[sim.tick]?.input ?? 0 : input)
+  const outcome = sim.record.at(-1)?.result
+  if (outcome) {
+    app.dataset.action = outcome
+    if (!replay) {
+      if (outcome === 'miss') toast('Move closer to interact', 1.1)
+      else if (outcome.startsWith('busy:')) toast('Already active')
+    }
+    if (outcome !== 'miss') sound.play('switch')
+  }
+  const confused = sim.clones.find(a => a.stoppedAt === sim.tick - 1)
+  if (confused) {
+    sound.play('confused')
+    toast('Clone ' + confused.id + ' is confused!', 2.25)
+  } else if (count < sim.noises.length) sound.play('switch')
+  if (sim.carrier !== loot) sound.play('loot')
+  if (!wasOpen && sim.level.doors.every(d => d.needs.every(id => sim.active(id)))) sound.play('door')
+  if (sim.duration - sim.tick <= 3 * HZ && sim.tick % HZ === 0 && sim.status === 'running') sound.play('count')
+  if (sim.status !== 'running') {
+    if (replay) stopReplay()
+    else result()
+  }
+}
+function frame(now: number) {
+  const dt = Math.max(0, Math.min(0.25, (now - last) / 1000))
+  last = now
+  if (!overlay) {
+    elapsed += dt
+    if (started) {
+      accumulator += dt * HZ * speed
+      while (accumulator >= 1 && !overlay) {
+        tick()
+        accumulator--
+      }
+    }
+    updateHud()
+    view.render(sim, elapsed)
+  }
+  requestAnimationFrame(frame)
+}
+selectLevel(0)
+requestAnimationFrame(frame)

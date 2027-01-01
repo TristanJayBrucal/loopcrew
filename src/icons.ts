@@ -1,0 +1,23 @@
+const paths: Record<string, string> = {
+  timer: '<path d="M9 2h6m-3 0v3m6.5 2 1.8-1.8M12 14l3-4"/><circle cx="12" cy="14" r="8"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 1 1 4.8 2.2c-1 .8-2 1.2-2 2.6m0 3h.01"/>',
+  volume: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  muted: '<path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m-5 0 5-5"/>',
+  pause: '<path stroke-width="4" d="M8 5.5v13M16 5.5v13"/>',
+  diamond: '<path d="M2 9l5-6h10l5 6-10 12zM2 9h20M9 4 7 9l5 12 5-12-2-5"/>',
+  bulb: '<path d="M9 17v-1C9 14 5 13 5 9a7 7 0 0 1 14 0c0 4-4 5-4 7v1zm1 4h4m-2-5v-5m-2-2 2 2 2-2"/>',
+  crew: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-2a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v2m0-17a4 4 0 0 1 0 8m2 2a5 5 0 0 1 4 5v2"/>',
+  clone: '<path d="M5 14V9a7 7 0 0 1 14 0v5a7 7 0 0 1-14 0zm0-1Q5 9 9 9h6q4 0 4 4M10 13v1m4-1v1"/>',
+  loop: '<path d="M3 10a9 9 0 1 1 2 8m-2-8V4m0 6h6"/>',
+  speed: '<path d="m3 6 8 6-8 6zm10 0 8 6-8 6z" fill="currentColor" stroke-width="1"/>',
+  stop: '<rect x="4.5" y="4.5" width="15" height="15" rx="2.7" fill="currentColor" stroke="none"/>',
+  play: '<path d="m6 4 13 8-13 8z" fill="currentColor"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  arrow: '<path d="M4 12h16m-7-7 7 7-7 7"/>',
+  check: '<path d="m4 12 5 5L20 6"/>',
+  alert: '<path d="M12 3 2 21h20zM12 9v5m0 3h.01"/>',
+  plus: '<path d="M4 12h16M12 4v16"/>',
+  trash: '<path d="M4 6h16M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7"/>',
+}
+export const icon = (name: string) => '<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" fill="none">' + paths[name] + '</svg>'
