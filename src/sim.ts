@@ -1,4 +1,4 @@
-import type { Level, Panel, Point, Sensor } from './levels.ts'
+import { HEIGHT, edges, elevation, type Level, type Panel, type Point, type Sensor } from './levels.ts'
 
 export const HZ = 60
 export const LIMIT = 5
@@ -58,7 +58,9 @@ function route(from: Point, target: Point, walls: Bounds[]): Point[] {
     for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
       const step = { x: cur.x + dx, z: cur.z + dz, prev: cur }
       const k = step.x + ',' + step.z
-      if (seen.has(k) || !canStand(step, walls)) continue
+      // The midpoint catches railings, which are thinner than a tile.
+      if (seen.has(k) || !canStand(step, walls) ||
+        !canStand({ x: cur.x + dx / 2, z: cur.z + dz / 2 }, walls)) continue
       seen.add(k)
       queue.push(step)
     }
@@ -74,6 +76,7 @@ export class Sim {
   readonly duration: number
   readonly tapes: Tape[]
   private readonly blocks: Bounds[] = []
+  private readonly landings: Bounds[] = []
   walls: Bounds[] = []
   tick = 0
   status: Status = 'running'
@@ -100,6 +103,9 @@ export class Sim {
     level.tiles.forEach((row, z) => [...row].forEach((t, x) => {
       if (t !== '.') this.blocks.push({ x0: x - 0.5, x1: x + 0.5, z0: z - 0.5, z1: z + 0.5 })
     }))
+    // Railings stop runners at the edge of the upper floor. Both ends of a
+    // staircase only stop sight, so each floor is watched separately.
+    for (const e of edges(level)) (e.open ? this.landings : this.blocks).push(e)
     this.retry()
   }
 
@@ -146,13 +152,16 @@ export class Sim {
     this.walls = this.blocks.slice()
     for (const door of this.level.doors) {
       if (!door.needs.every(id => this.active(id))) {
-        this.walls.push({ x0: door.x - 0.28, x1: door.x + 0.28, z0: door.z - 0.5, z1: door.z + door.size - 0.5 })
+        this.walls.push(door.across
+          ? { x0: door.x - 0.5, x1: door.x + door.size - 0.5, z0: door.z - 0.28, z1: door.z + 0.28 }
+          : { x0: door.x - 0.28, x1: door.x + 0.28, z0: door.z - 0.5, z1: door.z + door.size - 0.5 })
       }
     }
   }
 
   sightRange(p: Point, dx: number, dz: number, range: number) {
     for (const b of this.walls) range = clip(p, dx, dz, range, b)
+    for (const b of this.landings) range = clip(p, dx, dz, range, b)
     return range
   }
   private sees(g: Sensor, a: Actor) {
@@ -166,7 +175,10 @@ export class Sim {
 
   private noise(p: Point, source: number, duration: number) {
     this.noises.push({ x: p.x, z: p.z, tick: this.tick, source })
+    const upstairs = (at: Point) => elevation(this.level, at) >= HEIGHT / 2
     for (const guard of this.guards) {
+      // Sound does not carry between floors.
+      if (upstairs(guard) !== upstairs(p)) continue
       guard.until = this.tick + Math.round(duration * HZ)
       guard.returning = false
       guard.route = route(guard, p, this.walls)
@@ -235,9 +247,11 @@ export class Sim {
       a[axis] = round(before + v * speed)
       if (!canStand(a, this.walls)) {
         // Allow a runner caught in a closing shutter to back out.
-        const leaving = axis === 'x' && this.level.doors.some(g =>
-          Math.abs(before - g.x) < 0.5 && (before - g.x) * v >= 0
-          && a.z >= g.z - 0.5 && a.z <= g.z + g.size - 0.5)
+        const leaving = this.level.doors.some(g => {
+          const along = g.across ? 'x' : 'z', through = g.across ? 'z' : 'x'
+          return axis === through && Math.abs(before - g[through]) < 0.5 && (before - g[through]) * v >= 0
+            && a[along] >= g[along] - 0.5 && a[along] <= g[along] + g.size - 0.5
+        })
         if (!leaving) a[axis] = before
       }
       if (before !== a[axis]) a.moving = true

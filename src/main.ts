@@ -1,5 +1,5 @@
 import './style.css'
-import { levels } from './levels'
+import { PASS, levelOpen, levels, tierOpen, tiers } from './levels'
 import { Sim, Key, HZ, LIMIT, type Tape } from './sim'
 import { View } from './view'
 import { Sound } from './audio'
@@ -44,11 +44,14 @@ let pressed = 0
 let last = performance.now(), accumulator = 0, elapsed = 0, toastUntil = 0
 let afterglow = 0, openedAt = 0
 let replay: { winner: Sim; frames: Tape } | undefined
-let complete: number[] = []
+let complete: string[] = []
 try {
   const saved: unknown = JSON.parse(localStorage.getItem('loopcrew-wins') || '[]')
+  // Wins were once saved as positions in the original five levels.
+  const original = ['Pressure Point', 'False Signal', 'Blind Spot', 'Time Lock', 'Crossed Wires']
   // Ignore anything that is not a known level, in case the saved data is damaged.
-  if (Array.isArray(saved)) complete = levels.map((_, i) => i).filter(i => saved.includes(i))
+  if (Array.isArray(saved)) complete = levels.map(l => l.name)
+    .filter(name => saved.includes(name) || (original.includes(name) && saved.includes(original.indexOf(name))))
 } catch { /* Storage can be unavailable. */ }
 try { sound.music = localStorage.getItem('loopcrew-music') !== 'off' } catch { /* Storage can be unavailable. */ }
 
@@ -115,7 +118,9 @@ function selectLevel(i: number) {
   attempt = 1
   view.load(sim.level)
   app.dataset.intro = app.dataset.intro === 'a' ? 'b' : 'a'
+  el('tier').textContent = tiers[sim.level.tier]
   el('levelNum').textContent = number(i + 1)
+  el('levelCount').textContent = '/ ' + number(levels.length)
   el('name').textContent = sim.level.name
   el('scale').innerHTML = Array.from({length: 5}, (_, n) =>
     '<span>' + (n * sim.duration / HZ / 4) + 's</span>').join('')
@@ -289,6 +294,7 @@ function dialog(type: string, kicker: string, title: string, body: string, choic
   overlay = type
   clearInput()
   const modal = el('modal')
+  modal.dataset.type = type
   modal.innerHTML = '<div class="eyebrow">' + kicker + '</div><h2 id="modalTitle">' + title + '</h2>' + body
   for (const [id, label, glyph, cb, disabled] of choices) {
     const button = document.createElement('button')
@@ -317,8 +323,11 @@ function dialog(type: string, kicker: string, title: string, body: string, choic
 const resetChoice: Choice = ['restart', 'Restart level', 'loop', restart]
 function result(chime = true) {
   const win = sim.status === 'won', alarm = sim.status === 'alarm'
-  if (win && !complete.includes(index)) {
-    complete.push(index)
+  let opened = ''
+  if (win && !complete.includes(sim.level.name)) {
+    const before = tiers.filter((_, t) => tierOpen(t, complete))
+    complete.push(sim.level.name)
+    opened = tiers.find((name, t) => tierOpen(t, complete) && !before.includes(name)) ?? ''
     try { localStorage.setItem('loopcrew-wins', JSON.stringify(complete)) } catch { /* Optional persistence. */ }
   }
   if (chime) {
@@ -327,12 +336,14 @@ function result(chime = true) {
     afterglow = elapsed + 2.6
   }
   const full = sim.tapes.length >= LIMIT
-  const label = 'Level ' + number(index + 1) + ' &nbsp; / &nbsp; ' + sim.level.name
+  const label = tiers[sim.level.tier] + ' ' + number(index + 1) + ' &nbsp; / &nbsp; ' + sim.level.name
   const details = (sim.tick / HZ).toFixed(2) + 's &nbsp; · &nbsp; ' + sim.tapes.length + ' clone' + (sim.tapes.length === 1 ? '' : 's')
-  const next = index + 1 < levels.length
+  const next = index + 1 < levels.length && levelOpen(levels[index + 1], complete)
   if (win) {
-    dialog('result', label, !next && complete.length === 5 ? 'All heists complete' : 'Heist complete',
-      '<p>Loot extracted &nbsp; · &nbsp; ' + details + '</p>', [
+    dialog('result', label, complete.length === levels.length ? 'All heists complete' : 'Heist complete',
+      '<p>Loot extracted &nbsp; · &nbsp; ' + details + '</p>' +
+      (opened ? '<p class="opened">' + opened + ' tier unlocked</p>' :
+        !next && index + 1 < levels.length ? '<p>' + unlockRule(levels[index + 1].tier) + '</p>' : ''), [
         next ? ['next', 'Next level', 'arrow', () => selectLevel(index + 1)] : ['all', 'Level select', 'grid', levelMenu],
         ['watch', 'Watch full replay', 'play', watch], resetChoice,
       ])
@@ -348,13 +359,27 @@ function result(chime = true) {
   // Let the confetti or the alarm land before the dialog slides in.
   if (chime && (win || alarm)) el('shade').dataset.type = 'dramatic'
 }
+// Names the first tier still to be finished, even when several are locked.
+function unlockRule(tier: number) {
+  while (!tierOpen(tier - 1, complete)) tier--
+  const left = PASS - levels.filter(l => l.tier === tier - 1 && complete.includes(l.name)).length
+  return 'Win ' + left + ' more ' + tiers[tier - 1] + (left === 1 ? ' heist' : ' heists') + ' to unlock ' + tiers[tier] + '.'
+}
 function levelMenu() {
   const wasWon = sim.status === 'won'
   dialog('levels', 'Loopcrew', 'Select level',
-    '<p>Switching levels starts a new crew.</p>', levels.map((l, i) => [
-      'level' + i, '<span>' + number(i + 1) + '</span>' + l.name + icon(complete.includes(i) ? 'check' : 'arrow'),
-      '', () => selectLevel(i),
-    ]), !wasWon)
+    '<p>Switching levels starts a new crew.</p>', levels.map((l, i) => {
+      const open = levelOpen(l, complete)
+      return ['level' + i, '<span>' + number(i + 1) + '</span><b>' + l.name + '</b>' +
+        icon(complete.includes(l.name) ? 'check' : open ? 'arrow' : 'lock'), '', () => selectLevel(i), !open]
+    }), !wasWon)
+  tiers.forEach((name, t) => {
+    const heading = document.createElement('h3')
+    const own = levels.filter(l => l.tier === t)
+    heading.innerHTML = name + '<small>' + (tierOpen(t, complete)
+      ? own.filter(l => complete.includes(l.name)).length + ' / ' + own.length + ' won' : unlockRule(t)) + '</small>'
+    el('level' + levels.indexOf(own[0])).before(heading)
+  })
 }
 function mute() {
   const enabled = sound.toggle()

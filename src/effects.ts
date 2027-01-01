@@ -16,7 +16,10 @@ export class Chips {
   private dummy = new T.Object3D()
   private color = new T.Color()
 
-  constructor() {
+  private ground: (p: Point) => number
+
+  constructor(ground: (p: Point) => number) {
+    this.ground = ground
     this.mesh.frustumCulled = false
     for (let i = 0; i < MAX; i++) this.mesh.setColorAt(i, this.color.set(0xffffff))
     this.clear()
@@ -33,7 +36,7 @@ export class Chips {
       const i = this.cursor = (this.cursor + 1) % MAX
       const angle = Math.random() * Math.PI * 2, push = speed * (0.35 + 0.65 * Math.random())
       this.chips[i] = {
-        x: p.x, y, z: p.z, vx: Math.cos(angle) * push, vz: Math.sin(angle) * push, vy: up * (0.4 + 0.6 * Math.random()),
+        x: p.x, y: y + this.ground(p), z: p.z, vx: Math.cos(angle) * push, vz: Math.sin(angle) * push, vy: up * (0.4 + 0.6 * Math.random()),
         age: 0, life: life * (0.6 + 0.4 * Math.random()), size: size * (0.6 + 0.6 * Math.random()),
         spin: Math.random() * 12 - 6, fall,
       }
@@ -56,7 +59,8 @@ export class Chips {
         c.x += c.vx * dt
         c.z += c.vz * dt
         c.y += c.vy * dt
-        if (c.y < 0.03) { c.y = 0.03; c.vy *= -0.35; c.vx *= 0.7; c.vz *= 0.7 }
+        const rest = this.ground(c) + 0.03
+        if (c.y < rest) { c.y = rest; c.vy *= -0.35; c.vx *= 0.7; c.vz *= 0.7 }
         d.position.set(c.x, c.y, c.z)
         d.rotation.set(c.age * c.spin, c.age * c.spin * 0.7, 0)
         d.scale.setScalar(c.size * Math.min(1, 2.2 * (1 - c.age / c.life)))

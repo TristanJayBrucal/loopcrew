@@ -105,6 +105,13 @@ kbd{font:600 12px/1 "Consolas",monospace;min-width:23px;height:23px;display:inli
 #modal button.level{justify-content:flex-start;padding:0 16px;gap:16px}
 .level span{font:700 14px "Consolas",monospace;color:var(--yellow)}
 .level svg{margin-left:auto}
+.level b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#modal[data-type="levels"]{width:min(620px,100%);display:grid;grid-template-columns:1fr 1fr;gap:9px 10px}
+#modal[data-type="levels"]>:is(.eyebrow,h2,h3,p){grid-column:1/-1;margin:0}
+#modal[data-type="levels"] .level{margin:0;min-width:0}
+#modal h3{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;font-size:16px;padding-top:10px}
+#modal h3 small{font-size:13px;font-weight:500;color:var(--muted)}
+#modal .opened{color:var(--yellow);font-weight:600}
 #modal button.current{border-color:var(--yellow)}
 #modal ol{padding-left:22px;margin:10px 0}
 #modal li::marker,#modal summary{color:var(--yellow)}
@@ -157,6 +164,10 @@ kbd{font:600 12px/1 "Consolas",monospace;min-width:23px;height:23px;display:inli
   nav button,#levels{width:32px;height:32px;border-radius:7px}
   nav svg,#levels svg{width:17px;height:17px}
   #sound{display:none}
+  #modal[data-type="levels"]{padding:20px 16px;gap:7px}
+  #modal[data-type="levels"] .level{padding:0 8px;gap:6px;font-size:12px}
+  #modal .level span{font-size:12px}
+  #modal .level svg{width:14px;height:14px}
   #mission{top:15px}
   .eyebrow{font-size:11px}
   h1{font-size:23px;margin:3px 0 5px}

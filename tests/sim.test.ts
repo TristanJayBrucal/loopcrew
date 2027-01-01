@@ -15,8 +15,8 @@ function save(sim: Sim, inputs: number[]) {
 }
 
 test('identical inputs give identical complete states, including replay and noise', () => {
-  const a = new Sim(levels[4]), b = new Sim(levels[4])
-  for (const tape of solutions[4]) {
+  const a = new Sim(levels[5]), b = new Sim(levels[5])
+  for (const tape of solutions[5]) {
     for (const input of tape) {
       a.step(input)
       b.step(input)
@@ -49,9 +49,9 @@ test('a blocked clone stops, turns confused and makes exactly one noise', () => 
 })
 
 test('taking the laser switch early changes the result and draws a guard', () => {
-  const s = new Sim(levels[4])
-  save(s, solutions[4][0])
-  save(s, solutions[4][1])
+  const s = new Sim(levels[5])
+  save(s, solutions[5][0])
+  save(s, solutions[5][1])
   hold(s, Key.Down, 20)
   s.step(Key.Act)
   assert.equal(s.record[20].result, 'Grid')
@@ -77,8 +77,8 @@ test('guard, camera and laser fail the loop, including for a recorded runner', (
   hold(cam, Key.Up, 20)
   hold(cam, Key.Right, 155)
   assert.match(cam.reason, /Camera/)
-  const laser = new Sim(levels[4])
-  save(laser, solutions[4][0])
+  const laser = new Sim(levels[5])
+  save(laser, solutions[5][0])
   hold(laser, Key.Up, 20)
   hold(laser, 0, 60)
   hold(laser, Key.Right, 110)
@@ -95,7 +95,7 @@ test('a 60 Hz loop ends exactly on its budget and captures each tick', () => {
   assert.equal(s.tick, 1200)
   assert.equal(s.record.length, 1200)
   assert.deepEqual(s.record[1199], { x: 2, z: 5, input: Key.Act, result: 'miss' })
-  assert.equal(new Sim(levels[3]).duration, 16 * HZ)
+  assert.equal(new Sim(levels[4]).duration, 16 * HZ)
 })
 
 test('camera feed shuts off while a clone moves and recovers on schedule', () => {
@@ -114,9 +114,9 @@ test('camera feed shuts off while a clone moves and recovers on schedule', () =>
 })
 
 test('the timed door needs both signals, and closes again after 81 ticks', () => {
-  const s = new Sim(levels[3])
-  save(s, solutions[3][0])
-  save(s, solutions[3][1])
+  const s = new Sim(levels[4])
+  save(s, solutions[4][0])
+  save(s, solutions[4][1])
   hold(s, 0, 120)
   const open = () => s.sightRange({ x: 5, z: 4 }, 1, 0, 2) === 2
   assert.ok(s.active('A'))

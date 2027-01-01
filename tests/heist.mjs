@@ -59,7 +59,7 @@ export async function heist(browser, url, shots, errors) {
   assert.equal((await state()).state, 'alarm')
   await click('#retry')
   await click('#levels')
-  await click('#level4')
+  await click('#level2')
   await shot('heist')
   await hold('w', 1334)
   await page.keyboard.press('Space')
@@ -100,7 +100,7 @@ export async function heist(browser, url, shots, errors) {
       await page.keyboard.press('Space')
       await click('#keep')
     }
-    if (i === 4) {
+    if (i === 5) {
       await hold('s', 334)
       await hold('e', 50)
       await hold('a', 500)

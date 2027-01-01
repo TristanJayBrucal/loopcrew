@@ -105,7 +105,7 @@ export class Score {
     this.alert = mood.alert
     const heat = !running ? 0 : final ? 4 : mood.loot || mood.alert || mood.left <= 8 ? 3
       : mood.progress > 0.3 ? 2 : 1
-    const tempo = 148 + mood.level * 4 + (final ? 8 : 0) + (running ? [0, 0, 6, 0, 12][mood.speed] ?? 0 : 0)
+    const tempo = 148 + Math.min(20, mood.level * 2) + (final ? 8 : 0) + (running ? [0, 0, 6, 0, 12][mood.speed] ?? 0 : 0)
     const length = 15 / tempo
     while (this.next < now + LOOKAHEAD) {
       if (this.step % 8 === 0) {
