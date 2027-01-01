@@ -22,6 +22,12 @@ Open the local address printed by Vite. To build, run `npm run build`. This type
 
 The clock starts on your first move, interaction or speed change. Use the question mark for the field guide and optional hints for the selected level. You can open any heist from **Levels**. The game saves completion marks locally when browser storage is available. Switching levels or reloading clears the current recordings.
 
+## Music and motion
+
+The score is original and synthesized live. It idles on a ticking clock, then adds strings, drums and brass as the loop runs down, when a guard is alerted and when someone takes the loot. The last five seconds speed up. Later heists play faster with their own string figure. Turn the music off separately from sound effects in the pause menu.
+
+The lights follow the beat. If your system asks for reduced motion, camera movement and interface animations are turned off.
+
 ## Controls
 
 | Control | Action |
@@ -66,5 +72,5 @@ The second command starts a temporary Vite server and drives a headless browser 
 - `src/sim.ts` implements fixed 60 Hz movement, collision, interactions, guard navigation, sight, recordings and victory. A frame stores its input mask, position and interaction result. Clones act oldest first. An early recording leaves its clone standing still after its last tick.
 - `src/levels.ts` contains the tile maps, timers, signal connections and hints. Coordinates identify tile centers.
 - `src/models.ts` and `src/view.ts` build and render the isometric scene. Vision cones use the simulation's wall intersections.
-- `src/main.ts` converts input into ticks, draws the HUD and manages attempts and replays. `src/audio.ts` synthesizes sound effects.
+- `src/main.ts` converts input into ticks, draws the HUD and manages attempts and replays. `src/audio.ts` synthesizes sound effects and mixes them with the score in `src/music.ts`. `src/effects.ts` draws sparks, dust and confetti. Visual effects never change the simulation.
 - `tests/solutions.ts` contains reproducible input sequences. `tests/browser.mjs` and `tests/heist.mjs` exercise the UI through Playwright.

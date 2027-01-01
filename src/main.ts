@@ -26,9 +26,23 @@ let index = 0, sim: Sim, started = false, speed = 1, attempt = 1
 let overlay = '', action = false, joystick = 0, captured: number | null = null
 let pressed = 0
 let last = performance.now(), accumulator = 0, elapsed = 0, toastUntil = 0
+let afterglow = 0
 let replay: { winner: Sim; frames: Tape } | undefined
 let complete: number[] = []
 try { complete = JSON.parse(localStorage.getItem('loopcrew-wins') || '[]') } catch { /* Storage can be unavailable. */ }
+try { sound.music = localStorage.getItem('loopcrew-music') !== 'off' } catch { /* Storage can be unavailable. */ }
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+// A tint washes over the floor and fades: cyan for a rewind, red for an alarm.
+function wash(kind: 'rewind' | 'alarm' | 'won') {
+  const fx = el('fx')
+  fx.dataset.kind = kind
+  fx.getAnimations().forEach(a => a.cancel())
+  fx.animate(kind === 'rewind' && !calm.matches
+    ? [{ opacity: 0.8, backgroundPositionY: '0%' }, { opacity: 0, backgroundPositionY: '-160%' }]
+    : [{ opacity: kind === 'rewind' ? 0.3 : 0.75 }, { opacity: 0 }],
+  { duration: kind === 'rewind' ? 420 : 1100, easing: 'ease-out' })
+}
 
 function clearInput() {
   keys.clear()
@@ -80,6 +94,7 @@ function selectLevel(i: number) {
   sim = new Sim(levels[i])
   attempt = 1
   view.load(sim.level)
+  app.dataset.intro = app.dataset.intro === 'a' ? 'b' : 'a'
   el('levelNum').textContent = number(i + 1)
   el('name').textContent = sim.level.name
   el('scale').innerHTML = Array.from({length: 5}, (_, n) =>
@@ -90,17 +105,20 @@ function retry() {
   if (replay) { stopReplay(); return }
   sim.retry()
   sound.play('reset')
+  wash('rewind')
   reset()
 }
 function restart() {
   sim.restart()
   attempt = 1
   sound.play('reset')
+  wash('rewind')
   reset()
 }
 function keep() {
   if (!sim.keep()) return
   sound.play('keep')
+  wash('rewind')
   attempt++
   reset()
 }
@@ -235,6 +253,7 @@ function updateHud() {
     slot.style.color = a.confused ? '#ff5272' : colors[a.id - 1]
     setText(slot, a.confused ? '!' : String(a.id))
   }
+  app.dataset.loot = sim.carrier === null ? '' : 'taken'
   const state = overlay && overlay !== 'result' ? 'paused' : replay ? 'replay' :
     sim.status !== 'running' ? sim.status : started ? 'running' : 'ready'
   Object.assign(app.dataset, {
@@ -269,6 +288,7 @@ function dialog(type: string, kicker: string, title: string, body: string, choic
     modal.append(button)
   }
   el('shade').hidden = false
+  el('shade').dataset.type = ''
   modal.scrollTop = 0
   modal.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true })
   updateHud()
@@ -280,7 +300,11 @@ function result(chime = true) {
     complete.push(index)
     try { localStorage.setItem('loopcrew-wins', JSON.stringify(complete)) } catch { /* Optional persistence. */ }
   }
-  if (chime) sound.play(win ? 'won' : alarm ? 'alarm' : 'end')
+  if (chime) {
+    sound.finish(win ? 'won' : alarm ? 'alarm' : 'end')
+    if (win || alarm) wash(win ? 'won' : 'alarm')
+    afterglow = elapsed + 2.6
+  }
   const full = sim.tapes.length >= LIMIT
   const label = 'Level ' + number(index + 1) + ' &nbsp; / &nbsp; ' + sim.level.name
   const details = (sim.tick / HZ).toFixed(2) + 's &nbsp; · &nbsp; ' + sim.tapes.length + ' clone' + (sim.tapes.length === 1 ? '' : 's')
@@ -300,6 +324,8 @@ function result(chime = true) {
         ['retry', 'Retry', 'loop', retry], resetChoice,
       ])
   }
+  // Let the confetti or the alarm land before the dialog slides in.
+  if (chime && (win || alarm)) el('shade').dataset.type = 'dramatic'
 }
 function levelMenu() {
   const wasWon = sim.status === 'won'
@@ -321,6 +347,12 @@ function pause() {
     ...(replay ? [['skip', 'Skip replay', 'speed', stopReplay] as Choice] :
       [['retry', 'Retry loop', 'loop', retry] as Choice, resetChoice]),
     ['audio', sound.enabled ? 'Mute sound' : 'Enable sound', sound.enabled ? 'volume' : 'muted', mute],
+    ['music', sound.music ? 'Turn music off' : 'Turn music on', sound.music ? 'note' : 'muted', () => {
+      sound.toggleMusic()
+      try { localStorage.setItem('loopcrew-music', sound.music ? 'on' : 'off') } catch { /* Optional persistence. */ }
+      pause()
+      el('music').focus({ preventScroll: true })
+    }],
   ], true)
 }
 function help() {
@@ -446,6 +478,17 @@ function tick() {
     else result()
   }
 }
+function conduct() {
+  const left = (sim.duration - sim.tick) / HZ
+  sound.conduct({
+    state: overlay === 'result' || sim.status !== 'running' ? 'over' : overlay && started ? 'paused' : started ? 'running' : 'ready',
+    level: index, progress: sim.tick / sim.duration, left: left / speed, speed,
+    loot: sim.carrier !== null, alert: sim.guards.some(g => g.until >= 0),
+  })
+  // Without music the lights keep time on their own.
+  view.beat = (1 - (sound.phase() ?? elapsed * 1.25 % 1)) ** 2
+  view.urgent = started && left <= 5 && sim.status === 'running'
+}
 function frame(now: number) {
   const dt = Math.max(0, Math.min(0.25, (now - last) / 1000))
   last = now
@@ -459,8 +502,10 @@ function frame(now: number) {
       }
     }
     updateHud()
-    view.render(sim, elapsed)
-  }
+  } else if (overlay === 'result' && elapsed < afterglow) elapsed += dt
+  conduct()
+  // Pausing freezes the scene. A finished loop plays out behind the dialog.
+  if (!overlay || (overlay === 'result' && elapsed < afterglow)) view.render(sim, elapsed)
   requestAnimationFrame(frame)
 }
 selectLevel(0)

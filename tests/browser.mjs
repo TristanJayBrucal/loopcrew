@@ -51,8 +51,14 @@ async function keyboard() {
   assert.equal(+replay.z, 5, 'The player should start the next loop back at spawn')
   assert.equal(+replay.cloneZ, tape.z, 'The clone should repeat the recorded walk independently')
   await capture(page, 'clone')
+  await page.keyboard.press('Escape')
+  await page.locator('#music').click()
+  assert.match(await page.locator('#music').textContent(), /music on/)
+  await page.reload()
+  await page.keyboard.press('p')
+  assert.match(await page.locator('#music').textContent(), /music on/, 'The music setting should survive a reload')
   await page.close()
-  console.log('Keyboard movement, ending a loop, Keep and clone replay passed')
+  console.log('Keyboard movement, ending a loop, Keep, clone replay and the music setting passed')
 }
 
 async function touch() {

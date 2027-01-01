@@ -3,6 +3,7 @@ const paths: Record<string, string> = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="3" width="7" height="7" rx="1.3"/><rect x="14" y="14" width="7" height="7" rx="1.3"/><rect x="3" y="14" width="7" height="7" rx="1.3"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.2 9a2.9 2.9 0 1 1 4.8 2.2c-1 .8-2 1.2-2 2.6m0 3h.01"/>',
   volume: '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/>',
+  note: '<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>',
   muted: '<path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m-5 0 5-5"/>',
   pause: '<path stroke-width="4" d="M8 5.5v13M16 5.5v13"/>',
   diamond: '<path d="M2 9l5-6h10l5 6-10 12zM2 9h20M9 4 7 9l5 12 5-12-2-5"/>',
