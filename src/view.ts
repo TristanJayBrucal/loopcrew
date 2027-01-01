@@ -31,6 +31,7 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const ease = (from: number, to: number, rate: number, dt: number) => to + (from - to) * Math.exp(-rate * dt)
 const turn = (from: number, to: number, rate: number, dt: number) =>
   ease(from, from + Math.atan2(Math.sin(to - from), Math.cos(to - from)), rate, dt)
+const portColors = [0x8f9bff, 0xffe45c]
 const confetti = [yellow, mint, cyan, 0xff88bb, 0xffffff]
 
 export class View {
@@ -155,6 +156,7 @@ export class View {
     const carried = gem()
     carried.scale.setScalar(0.6)
     this.stage.add(carried)
+    const last = { x: 0, z: 0 }
     let facing = 0, lean = 0, seen = false, appeared = -10, stride = 0, startled = -10
     this.updates.push((sim, t, dt) => {
       const a = guard ? sim.guards[id] : id ? sim.clones[id - 1] : sim.player
@@ -167,7 +169,7 @@ export class View {
       ring.visible = !hidden && !confused
       carried.visible = !guard && sim.carrier === id && !hidden
       if (hidden) { seen = false; tag(this.level.start, 0, false); error(this.level.start, 0, false); return }
-      const moving = guard ? sim.guards[id].route.length : (a as Actor).moving
+      const moving = guard ? sim.guards[id].route.length || (sim.guards[id].patrol && sim.guards[id].until < 0) : (a as Actor).moving
       const fresh = sim.tick < 2
       if (!seen) {
         seen = true
@@ -176,6 +178,10 @@ export class View {
         // Clones peel away from the spawn point with a flicker of their color.
         if (id && !guard && sim.tick < 90) this.chips.burst(a, { count: 7, color, y: 0.7, speed: 1, up: 1.2, life: 0.4 })
       }
+      // A jump in position between frames means a teleporter was used.
+      if (!guard && !fresh && Math.hypot(a.x - last.x, a.z - last.z) > 1.5)
+        for (const end of [last, a]) this.chips.burst(end, { count: 16, color: [color, 0xffffff], y: 0.6, speed: 1.2, up: 2.4, life: 0.5 })
+      Object.assign(last, { x: a.x, z: a.z })
       const cycle = moving ? Math.sin(sim.tick * 0.316) : 0
       const h = sim.level.pads.some(p => Math.hypot(p.x - a.x, p.z - a.z) < 0.66) ? 0.175 : 0.035
       at(m.group, a, h)
@@ -238,7 +244,7 @@ export class View {
     const border = new T.LineLoop(wire, new T.LineBasicMaterial({ color: 0xff465f }))
     border.frustumCulled = false
     this.stage.add(field, border)
-    let led: T.Sprite | undefined
+    let led: T.Sprite | undefined, head: T.Group | undefined
     if (camera) {
       const c = this.level.cameras[index]
       const b = new Parts()
@@ -246,9 +252,8 @@ export class View {
       b.box(0, 1.24, 0, 0.4, 0.37, 0.76, 0xcbd4e0)
       b.box(0, 1.24, 0.4, 0.33, 0.29, 0.1, ink)
       b.box(0, 1.24, 0.465, 0.154, 0.14, 0.037, red, true)
-      const body = at(b.finish(), c)
-      body.rotation.y = Math.atan2(c.dx, c.dz)
-      this.stage.add(body)
+      head = at(b.finish(), c)
+      this.stage.add(head)
       led = this.flare({ x: c.x + c.dx * 0.52, z: c.z + c.dz * 0.52 }, red, 1.25, 1.25, 0.9)
     } else this.addRunner(index, true)
     // A bright arc sweeps outward inside the cone. The cone itself is exact.
@@ -259,9 +264,11 @@ export class View {
     scan.frustumCulled = false
     this.stage.add(scan)
     this.updates.push((sim, t) => {
-      const g: Sensor = camera ? sim.level.cameras[index] : sim.guards[index]
+      const g: Sensor = camera ? sim.cameras[index] : sim.guards[index]
       field.visible = border.visible = scan.visible = !g.off || !sim.active(g.off)
       if (led) led.visible = field.visible
+      if (head) head.rotation.y = Math.atan2(g.dx, g.dz)
+      if (led) at(led, { x: g.x + g.dx * 0.52, z: g.z + g.dz * 0.52 }, 1.25)
       if (!field.visible) return
       const hunting = !camera && sim.guards[index].until >= 0
       const sweep = t * (hunting ? 1.5 : 0.75) % 1
@@ -434,6 +441,7 @@ export class View {
       const b = new Parts()
       for (let i = 0; i < 3; i++) b.line(l.x, l.z, l.end.x, l.end.z, 0.23 + i * 0.25, 0.048, 0xff2145)
       const beam = b.finish()
+      beam.position.y = ground(l)
       const g = this.pool({ x: (l.x + l.end.x) / 2, z: (l.z + l.end.z) / 2 }, red, 2.45, 0.45)
       this.stage.add(beam)
       const spark = this.flare(l, red, 0.5, 0.9, 0.9)
@@ -451,6 +459,64 @@ export class View {
         g.material.opacity = 0.42 + 0.08 * Math.sin(t * 7)
       })
     })
+    level.belts?.forEach(belt => {
+      const bed = new Parts()
+      bed.box(0, 0.012, 0, 0.98, 0.024, 0.98, 0x18233a)
+      for (const side of [-1, 1]) bed.box(0, 0.05, side * 0.47, 1, 0.07, 0.05, 0xe8ac3e)
+      const base = at(bed.finish(1, false), belt)
+      const arrows = [0, 1].map(() => {
+        const arrow = new Parts()
+        for (const side of [-1, 1]) arrow.line(-0.13, side * 0.26, 0.09, 0, 0.034, 0.075, 0xffc35a)
+        return arrow.finish(1, false)
+      })
+      const angle = Math.atan2(-belt.dz, belt.dx)
+      base.rotation.y = angle
+      this.stage.add(base, ...arrows)
+      // Arrows run at the speed of the belt, in game time.
+      this.updates.push(s => arrows.forEach((a, i) => {
+        const k = (s.tick * 0.05 + i * 0.5) % 1 - 0.5
+        at(a, { x: belt.x + belt.dx * k, z: belt.z + belt.dz * k })
+        a.position.y = ground(belt)
+        a.rotation.y = angle
+      }))
+    })
+    level.ports?.forEach((pair, n) => {
+      const color = portColors[n % portColors.length]
+      for (const p of pair) {
+        const b = new Parts()
+        b.disc(0, 0.04, 0, 0.56, 0.08, ink)
+        b.ring(0, 0.085, 0, 0.54, 0.07, color)
+        b.ring(0, 0.086, 0, 0.3, 0.035, color)
+        this.stage.add(at(b.finish(), p))
+        const glow = this.pool(p, color, 2.6, 0.5, 0.1), tag = this.tag('Port', color)
+        const rings = [0, 1].map(() => {
+          const r = new Parts()
+          r.ring(0, 0, 0, 0.46, 0.035, color)
+          const ring = r.finish(0.75, false)
+          this.stage.add(ring)
+          return ring
+        })
+        this.updates.push((s, t) => {
+          rings.forEach((ring, i) => {
+            const k = (t * 0.6 + i / 2) % 1
+            at(ring, p, 0.1 + k * 1.1)
+            ring.scale.setScalar(1 - k * 0.5)
+          })
+          glow.scale.setScalar(1 + 0.12 * Math.sin(t * 4))
+          tag(p, 1.1, idle(s, p))
+        })
+      }
+    })
+    // Dots mark the path of each patrol.
+    level.guards.forEach(g => g.patrol?.forEach((a, i, all) => {
+      const b = all[(i + 1) % all.length], steps = Math.round(Math.hypot(b.x - a.x, b.z - a.z) * 2)
+      if (all.length === 2 && i) return
+      for (let n = 0; n <= steps; n++) {
+        const dot = new Parts()
+        dot.disc(0, 0.012, 0, 0.055, 0.012, 0xff6b80, true, 10)
+        this.stage.add(at(dot.finish(0.8, false), { x: a.x + (b.x - a.x) * n / steps, z: a.z + (b.z - a.z) * n / steps }))
+      }
+    }))
     level.cameras.forEach((_, i) => this.sensor(i, true))
     level.guards.forEach((_, i) => this.sensor(i, false))
     for (let i = 5; i >= 0; i--) this.addRunner(i)

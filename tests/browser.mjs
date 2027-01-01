@@ -113,22 +113,21 @@ async function dialogs() {
     await page.evaluate(value => localStorage.setItem('loopcrew-wins', value), saved)
     await page.reload()
     await page.locator('#app[data-state="ready"]').waitFor()
-    const arrow = await page.evaluate(() => { document.querySelector('#levels').click(); return document.querySelector('#level2 svg').innerHTML })
-    assert.equal(await page.locator('.level:disabled').count(), 8, 'Later tiers should be locked')
-    const icons = await page.locator('.level:enabled svg').evaluateAll(all => all.map(svg => svg.innerHTML))
-    assert.equal(icons.length, 4, 'Level select should open with saved data ' + saved)
-    assert.equal(icons.filter(i => i !== arrow).length, marks)
+    await page.evaluate(() => document.querySelector('#levels').click())
+    assert.equal(await page.locator('.tabs svg').count(), 7, 'Later tiers should be locked')
+    assert.equal(await page.locator('.level:enabled').count(), 4, 'Level select should open with saved data ' + saved)
+    assert.equal(await page.locator('.level .stars .on').count(), marks)
   }
   // Three of the original five wins open the Crew tier, and Time Lock moved.
-  for (const [saved, open, won] of [['[0,1,3]', 5, 3], ['[0,1,2]', 8, 3],
-    ['["Pressure Point","High Ground","Blind Spot"]', 8, 3]]) {
+  for (const [saved, open, won] of [['[0,1,3]', 1, 2], ['[0,1,2]', 4, 3],
+    ['["Pressure Point","High Ground","Blind Spot"]', 4, 3]]) {
     await page.evaluate(value => localStorage.setItem('loopcrew-wins', value), saved)
     await page.reload()
     await page.locator('#app[data-state="ready"]').waitFor()
     await page.locator('#levels').click()
-    assert.equal(await page.locator('.level:enabled').count(), open, 'Open heists with saved data ' + saved)
-    const heads = await page.locator('#modal h3 small').allTextContents()
-    assert.equal(heads.reduce((n, text) => n + (+/^(\d+) \//.exec(text)?.[1] || 0), 0), open === 5 ? 2 : won, heads.join())
+    assert.match(await page.locator('#modal h3 small').textContent(), new RegExp('^' + won + ' / 4 won'))
+    await page.locator('#tier1').click()
+    assert.equal(await page.locator('.level:enabled').count(), open, 'Open Crew heists with saved data ' + saved)
   }
   await capture(page, 'levels')
   await page.close()

@@ -1,9 +1,17 @@
+import { heists } from './heists.ts'
+
 export type Point = { x: number; z: number }
 export type Pad = Point & { id: string }
 export type Panel = Pad & { kind: 'decoy' | 'camera' | 'laser' | 'timer'; duration?: number; noiseAt?: Point }
 // A door spans z tiles by default, or x tiles when it lies across.
 export type Door = Point & { size: number; needs: string[]; across?: boolean }
 export type Sensor = Point & { dx: number; dz: number; range: number; angle: number; off?: string }
+// A camera with a sweep swings across its arc, in degrees, once per period in seconds.
+export type Camera = Sensor & { sweep?: { arc: number; period: number } }
+// A guard with a patrol walks its points in order, then starts again.
+export type Post = Sensor & { patrol?: Point[] }
+// A belt tile pushes everyone on it at walking speed.
+export type Belt = Point & { dx: number; dz: number }
 export type Laser = Point & { end: Point; off: string }
 export type Level = {
   name: string
@@ -11,6 +19,8 @@ export type Level = {
   hint: string
   guide: string[]
   seconds?: number
+  // What a clean win takes. Matching each one earns a star.
+  par?: { clones: number; seconds: number }
   tiles: string[]
   upper?: string[]
   start: Point
@@ -19,9 +29,12 @@ export type Level = {
   pads: Pad[]
   panels: Panel[]
   doors: Door[]
-  cameras: Sensor[]
-  guards: Sensor[]
+  cameras: Camera[]
+  guards: Post[]
   lasers: Laser[]
+  belts?: Belt[]
+  // Linked teleporters. Stepping on either end leads to the other.
+  ports?: [Point, Point][]
 }
 
 // Integer coordinates address tile centers. X runs down-right, Z down-left.
@@ -36,12 +49,12 @@ const base = {
 const gate = (x: number, ...needs: string[]): Door => ({ x, z: 3, size: 2, needs })
 const watcher = (x: number, z: number, dx = 0, dz = 1): Sensor => ({ x, z, dx, dz, range: 6, angle: 64 })
 
-export const tiers = ['Rookie', 'Crew', 'Mastermind']
+export const tiers = ['Rookie', 'Crew', 'Mastermind', 'Specialist', 'Phantom', 'Syndicate', 'Kingpin', 'Legend']
 // Winning this many heists in a tier opens the next one.
-export const PASS = 3
+export const pass = (tier: number) => tier < 3 ? 3 : 10
 export function tierOpen(tier: number, won: string[]): boolean {
   return tier === 0 || (tierOpen(tier - 1, won) &&
-    levels.filter(l => l.tier === tier - 1 && won.includes(l.name)).length >= PASS)
+    levels.filter(l => l.tier === tier - 1 && won.includes(l.name)).length >= pass(tier - 1))
 }
 export const levelOpen = (level: Level, won: string[]) => won.includes(level.name) || tierOpen(level.tier, won)
 
@@ -81,7 +94,7 @@ export function edges(level: Level): Edge[] {
   return result
 }
 
-export const levels: Level[] = [
+const classics: Level[] = [
   {
     ...base, name: 'Pressure Point', tier: 0,
     hint: 'Leave a clone on the plate to hold the door open.',
@@ -440,4 +453,10 @@ export const levels: Level[] = [
     guards: [watcher(13, 2, -1, 0)],
     lasers: [{ ...p(8.6, 4.5), end: p(11, 4.5), off: 'Grid' }],
   },
+]
+
+// Crew size and seconds for a clean win of each hand-made heist.
+const pars = [[1, 8], [1, 11], [1, 9], [1, 11], [2, 10], [2, 10], [2, 13], [2, 11], [3, 15], [3, 16], [3, 16], [5, 17]]
+export const levels: Level[] = [
+  ...classics.map((l, i) => ({ ...l, par: { clones: pars[i][0], seconds: pars[i][1] } })), ...heists,
 ]

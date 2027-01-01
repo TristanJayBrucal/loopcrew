@@ -1,4 +1,4 @@
-import { HEIGHT, edges, elevation, type Level, type Panel, type Point, type Sensor } from './levels.ts'
+import { HEIGHT, edges, elevation, type Level, type Panel, type Point, type Post, type Sensor } from './levels.ts'
 
 export const HZ = 60
 export const LIMIT = 5
@@ -7,9 +7,9 @@ const radius = 0.22
 export type Frame = Point & { input: number; result: string }
 export type Tape = readonly Frame[]
 export type Actor = Point & {
-  id: number; dx: number; dz: number; confused: boolean; stoppedAt: number; moving: boolean
+  id: number; dx: number; dz: number; confused: boolean; stoppedAt: number; moving: boolean; warped: boolean
 }
-type Guard = Sensor & { route: Point[]; until: number; returning: boolean }
+type Guard = Post & { route: Point[]; until: number; returning: boolean; leg: number; home: Sensor }
 type Bounds = { x0: number; z0: number; x1: number; z1: number }
 type Noise = Point & { tick: number; source: number }
 type Status = 'running' | 'alarm' | 'won' | 'ended'
@@ -17,7 +17,7 @@ type Status = 'running' | 'alarm' | 'won' | 'ended'
 const round = (v: number) => Math.round(v * 1e6) / 1e6
 export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
 const actor = (at: Point, id: number): Actor =>
-  ({ ...at, id, dx: 0.3, dz: 1, confused: false, stoppedAt: -1, moving: false })
+  ({ ...at, id, dx: 0.3, dz: 1, confused: false, stoppedAt: -1, moving: false, warped: false })
 
 // Slab intersections are shared by the sight test and the rendered cone.
 function clip(p: Point, dx: number, dz: number, max: number, b: Bounds) {
@@ -84,6 +84,7 @@ export class Sim {
   player!: Actor
   clones: Actor[] = []
   guards: Guard[] = []
+  cameras: Sensor[] = []
   record: Frame[] = []
   signals: Record<string, number> = {}
   noises: Noise[] = []
@@ -115,7 +116,8 @@ export class Sim {
     this.reason = ''
     this.player = actor(this.level.start, 0)
     this.clones = this.tapes.map((_, i) => actor(this.level.start, i + 1))
-    this.guards = this.level.guards.map(g => ({ ...g, route: [], until: -1, returning: false }))
+    this.guards = this.level.guards.map(g => ({ ...g, route: [], until: -1, returning: false, leg: 0, home: g }))
+    this.aim()
     this.carrier = null
     this.signals = {}
     this.noises = []
@@ -159,6 +161,17 @@ export class Sim {
     }
   }
 
+  // Cameras swing at a steady speed, so every loop sees the same sweep.
+  private aim() {
+    this.cameras = this.level.cameras.map(c => {
+      if (!c.sweep) return c
+      const phase = this.tick / (c.sweep.period * HZ) % 1
+      const swing = (phase < 0.25 ? phase * 4 : phase < 0.75 ? 2 - phase * 4 : phase * 4 - 4) / 2
+      const angle = Math.atan2(c.dz, c.dx) + c.sweep.arc * swing * Math.PI / 180
+      return { ...c, dx: round(Math.cos(angle)), dz: round(Math.sin(angle)) }
+    })
+  }
+
   sightRange(p: Point, dx: number, dz: number, range: number) {
     for (const b of this.walls) range = clip(p, dx, dz, range, b)
     for (const b of this.landings) range = clip(p, dx, dz, range, b)
@@ -179,13 +192,28 @@ export class Sim {
     for (const guard of this.guards) {
       // Sound does not carry between floors.
       if (upstairs(guard) !== upstairs(p)) continue
+      // A patrolling guard goes back to where the noise reached them.
+      if (guard.until < 0 && guard.patrol)
+        guard.home = { ...guard, x: Math.round(guard.x), z: Math.round(guard.z) }
       guard.until = this.tick + Math.round(duration * HZ)
       guard.returning = false
       guard.route = route(guard, p, this.walls)
     }
   }
-  private investigate(g: Guard, home: Sensor) {
-    if (g.until < 0) return
+  private patrol(g: Guard) {
+    const next = g.patrol![(g.leg + 1) % g.patrol!.length]
+    const d = distance(g, next), step = Math.min(0.025, d)
+    if (d > 0) {
+      g.dx = round((next.x - g.x) / d)
+      g.dz = round((next.z - g.z) / d)
+      g.x = round(g.x + g.dx * step)
+      g.z = round(g.z + g.dz * step)
+    }
+    if (d <= 0.025) g.leg = (g.leg + 1) % g.patrol!.length
+  }
+  private investigate(g: Guard) {
+    const home = g.home
+    if (g.until < 0) { if (g.patrol) this.patrol(g); return }
     if (!g.returning && this.tick >= g.until) {
       g.returning = true
       g.route = route(g, home, this.walls)
@@ -232,7 +260,38 @@ export class Sim {
     return p.id
   }
 
-  private move(a: Actor, input: number) {
+  // Belts carry runners whether or not they walk.
+  private carry(a: Actor) {
+    const belt = this.level.belts?.find(b => {
+      // The upstream edge is not part of the belt, so steps stay on the grid.
+      const along = (a.x - b.x) * b.dx + (a.z - b.z) * b.dz, side = (a.x - b.x) * b.dz + (a.z - b.z) * b.dx
+      return along > -0.5 && along <= 0.5 && Math.abs(side) <= 0.5
+    })
+    if (!belt) return
+    const to = { x: round(a.x + belt.dx * 0.05), z: round(a.z + belt.dz * 0.05) }
+    if (canStand(to, this.walls)) Object.assign(a, to)
+  }
+  // Teleporters keep the runner's offset from the center, so walking stays smooth.
+  private warp(a: Actor) {
+    let near = false
+    for (const [from, to] of this.level.ports ?? []) for (const [p, q] of [[from, to], [to, from]]) {
+      const d = distance(a, p)
+      if (d <= 0.6) near = true
+      if (d > 0.35 || a.warped) continue
+      a.x = round(a.x - p.x + q.x)
+      a.z = round(a.z - p.z + q.z)
+      a.warped = true
+      return
+    }
+    if (!near) a.warped = false
+  }
+
+  move(a: Actor, input: number) {
+    this.walk(a, input)
+    this.carry(a)
+    this.warp(a)
+  }
+  walk(a: Actor, input: number) {
     const dx = +!!(input & Key.Right) - +!!(input & Key.Left)
     const dz = +!!(input & Key.Down) - +!!(input & Key.Up)
     a.moving = false
@@ -258,19 +317,23 @@ export class Sim {
     }
   }
 
+  // The reason this actor would raise the alarm right now, if any.
+  danger(a: Actor) {
+    for (const beam of this.level.lasers) {
+      if (this.active(beam.off)) continue
+      const dx = beam.end.x - beam.x, dz = beam.end.z - beam.z
+      const t = Math.max(0, Math.min(1, ((a.x - beam.x) * dx + (a.z - beam.z) * dz) / (dx * dx + dz * dz)))
+      if (distance(a, { x: beam.x + t * dx, z: beam.z + t * dz }) <= radius) return 'laser'
+    }
+    if (this.guards.some(g => this.sees(g, a))) return 'guard'
+    if (this.cameras.some(c => (!c.off || !this.active(c.off)) && this.sees(c, a))) return 'camera'
+    return ''
+  }
   private checkAlarm() {
     for (const a of this.actors) {
-      const who = a.id ? 'Clone ' + a.id : 'You'
-      for (const beam of this.level.lasers) {
-        if (this.active(beam.off)) continue
-        const dx = beam.end.x - beam.x, dz = beam.end.z - beam.z
-        const t = Math.max(0, Math.min(1, ((a.x - beam.x) * dx + (a.z - beam.z) * dz) / (dx * dx + dz * dz)))
-        if (distance(a, { x: beam.x + t * dx, z: beam.z + t * dz }) <= radius) return who + ' hit a laser'
-      }
-      for (const g of this.guards) if (this.sees(g, a)) return 'Guard spotted ' + who.toLowerCase()
-      for (const c of this.level.cameras) {
-        if ((!c.off || !this.active(c.off)) && this.sees(c, a)) return 'Camera spotted ' + who.toLowerCase()
-      }
+      const who = a.id ? 'Clone ' + a.id : 'You', cause = this.danger(a)
+      if (cause === 'laser') return who + ' hit a laser'
+      if (cause) return (cause === 'guard' ? 'Guard' : 'Camera') + ' spotted ' + who.toLowerCase()
     }
     return ''
   }
@@ -282,7 +345,7 @@ export class Sim {
     for (const a of this.clones) {
       if (a.confused) continue
       const frame = this.tapes[a.id - 1][this.tick]
-      if (!frame) { a.moving = false; continue }
+      if (!frame) { a.moving = false; this.move(a, 0); continue }
       this.move(a, frame.input)
       const result = frame.input & Key.Act ? this.interact(a) : ''
       if (result !== frame.result || distance(a, frame) > 0.12) {
@@ -296,7 +359,8 @@ export class Sim {
     const result = input & Key.Act ? this.interact(this.player) : ''
     this.record.push({ x: this.player.x, z: this.player.z, input, result })
     this.updateDoors()
-    this.guards.forEach((g, i) => this.investigate(g, this.level.guards[i]))
+    this.guards.forEach(g => this.investigate(g))
+    this.aim()
     const alarm = this.checkAlarm()
     this.tick++
     this.updateDoors()

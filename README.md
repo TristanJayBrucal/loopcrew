@@ -1,6 +1,6 @@
 # LOOPCREW
 
-A twelve-level time-loop heist for one player and up to five recorded clones. Every model, icon, effect and sound is generated locally. The game runs entirely in the browser with Three.js and Web Audio.
+A 112-level time-loop heist for one player and up to five recorded clones. Every model, icon, effect and sound is generated locally. The game runs entirely in the browser with Three.js and Web Audio.
 
 ## Play immediately
 
@@ -48,7 +48,21 @@ The lights follow the beat. If your system asks for reduced motion, camera movem
 
 Clones repeat the original inputs in the changed world. If an interaction has a different outcome or a clone drifts more than 0.12 tiles from its recorded path, it stops, turns red and emits a noise. The guard follows a route to the noise and returns to its post. A decoy panel rings a remote speaker behind the guard. A sighting of any runner or contact with an active laser ends the loop immediately. Failed attempts can still be kept. A crew member carrying the loot must reach the exit before time runs out.
 
-Heists come in three tiers. Winning any three in a tier unlocks the next, and a heist you have won always stays open.
+Heists come in eight tiers: Rookie, Crew, Mastermind, Specialist, Phantom, Syndicate, Kingpin and Legend. Winning any three heists in each of the first three tiers unlocks the next. The later tiers have 20 heists each and need ten wins. A heist you have won always stays open.
+
+Each heist has three stars: one for winning, one for using no more clones than the target and one for beating the target time. You can earn them in separate runs. The game saves your stars and best time.
+
+The later tiers add new features:
+
+| Tier | Feature |
+| --- | --- |
+| Specialist | Guards patrol between two points, marked by red dots. |
+| Phantom | Cameras sweep from side to side. |
+| Syndicate | Teleporters link two pads of the same color. |
+| Kingpin | Conveyor belts carry everyone one way. Walking with a belt doubles your speed. |
+| Legend | A mix of these features, built around four clones. |
+
+Patrols, cameras and belts follow the same pattern in every loop. The first three tiers were made by hand:
 
 | Tier | Heist | Time | Puzzle |
 | --- | --- | ---: | --- |
@@ -74,11 +88,15 @@ npm test
 npm run test:browser
 ```
 
-The first command runs the headless Node tests. They play scripted input sequences for all twelve levels, compare complete states during deterministic replay and cover blocked paths, mismatched interactions, noise, alarms, timing, deletion and the clone limit. They do not require a browser or a GPU.
+The first command runs the headless Node tests. They play scripted input sequences for all 112 levels, compare complete states during deterministic replay and cover blocked paths, mismatched interactions, noise, alarms, timing, deletion and the clone limit. They do not require a browser or a GPU.
 
 The second command starts a temporary Vite server and drives a headless browser through Playwright. Windows uses installed Microsoft Edge by default. On other systems, install the browser once with `npx playwright install chromium`. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to select an installed browser. An optional `BASE_URL` can point to an already served build or an absolute file URL for the standalone version. Screenshots go into `screenshots/` or the directory set by `GAME_SHOTS`. Console errors and uncaught page exceptions fail the test.
 
 GitHub runs both commands on every pull request and before each publish. A failing test stops the site from updating.
+
+## Making maps
+
+`tools/mapmaker.ts` draws random floor plans with a puzzle in each. `tools/planner.ts` then searches for a win with the real game rules. A map is kept only if the planner finds a win with room for error, no clone is spare and every patrol or sweeping camera matters. To build a new set, run `npm run maps -- 3` and the same for tiers 4 to 7. Each takes about five minutes, and some need a second batch: `npm run maps -- 7 300 1`. Then run `npm run maps` to write `src/heists.ts` and `tests/heists.json`.
 
 ## Project layout
 
