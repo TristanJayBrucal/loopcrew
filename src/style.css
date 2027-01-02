@@ -272,4 +272,21 @@ kbd{font:600 12px/1 "Consolas",monospace;min-width:23px;height:23px;display:inli
 @keyframes halo{to{box-shadow:0 0 0 11px #ffda3318}}
 @keyframes fade{from{opacity:0}}
 @keyframes rise{from{opacity:0;translate:0 18px;scale:.96}}
+/* The opening story turns the header and footer into black film bars. */
+#app[data-state="story"] :is(header,footer){background:#000;border-color:#000}
+#app[data-state="story"] :is(header>*,footer>*,#mission,#hint,#toast,#labels,.touch){visibility:hidden}
+#app[data-state="story"] .touch *{visibility:hidden}
+#app[data-state="story"] #arena{inset:0;width:auto;height:auto}
+#story{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;background:linear-gradient(to top,#000 12%,#000c 27%,transparent 46%)}
+#story>div{width:min(700px,100%);margin:0 auto;padding:0 var(--pad) max(env(safe-area-inset-bottom),28px)}
+#story h2{font-size:clamp(24px,3.2vw,34px);letter-spacing:-.9px;line-height:1.15}
+#story p{margin:10px 0 20px;font-size:clamp(16px,1.5vw,18px);line-height:1.5;color:#d3dbe9;min-height:3em}
+.storyNav{display:flex;align-items:center;justify-content:space-between}
+#storyDots{display:flex;gap:8px}
+#storyDots i{width:8px;height:8px;border-radius:4px;background:#ffffff40;transition:width .2s}
+#storyDots .on{width:24px;background:var(--yellow)}
+#storyNext{min-width:130px;height:46px;padding:0 22px;font-size:15px}
+#storySkip{position:absolute;top:max(env(safe-area-inset-top),14px);right:var(--pad);padding:0 16px;background:#0009}
+@media(max-width:760px){#story p{min-height:6em}}
+@media(max-height:540px){#story p{min-height:0;margin:6px 0 10px}#story>div{padding-bottom:12px}}
 @media(prefers-reduced-motion:reduce){*,:before,:after{animation:none!important}}

@@ -66,6 +66,13 @@
       <span><kbd>Esc</kbd> Pause</span>
     </div>
   </footer>
+  <section id="story" role="dialog" aria-modal="true" aria-labelledby="storyTitle" aria-describedby="storyText" hidden>
+    <button id="storySkip">Skip story</button>
+    <div>
+      <div aria-live="polite"><h2 id="storyTitle"></h2><p id="storyText"></p></div>
+      <div class="storyNav"><span id="storyDots" aria-hidden="true"></span><button id="storyNext" class="primary"></button></div>
+    </div>
+  </section>
   <div id="shade" hidden><section role="dialog" aria-modal="true" aria-labelledby="modalTitle" id="modal"></section></div>
 </main>
 <script type="module" src="/src/main.ts"></script>

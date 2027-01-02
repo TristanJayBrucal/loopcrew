@@ -20,6 +20,7 @@ async function openGame(viewport, mobile = false) {
     if (msg.type() === 'error') errors.push(msg.text() + ' ' + msg.location().url)
   })
   page.on('pageerror', error => errors.push(error.stack || error.message))
+  await page.addInitScript(() => localStorage.setItem('loopcrew-story', 'seen'))
   await page.goto(url)
   await page.locator('#arena canvas').waitFor()
   await page.locator('#app[data-state="ready"]').waitFor()
@@ -144,6 +145,43 @@ async function dialogs() {
   console.log('Dialog keys, damaged saves and the WebGL message passed')
 }
 
+async function story() {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  page.setDefaultTimeout(45_000)
+  page.on('pageerror', error => errors.push(error.stack || error.message))
+  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
+  const state = name => page.locator('#app[data-state="' + name + '"]').waitFor()
+  await page.goto(url)
+  await state('story')
+  await capture(page, 'story')
+  const titles = []
+  for (let i = 0; i < 5; i++) {
+    titles.push(await page.locator('#storyTitle').textContent())
+    // Both the button and the keyboard turn the page.
+    if (i % 2) await page.keyboard.press('ArrowRight')
+    else await page.locator('#storyNext').click()
+  }
+  assert.equal(new Set(titles).size, 5, 'Each page of the story should be different')
+  await state('ready')
+  assert.equal(await page.locator('#app').getAttribute('data-tick'), '0', 'The story must not start the clock')
+  await page.reload()
+  await state('ready')
+  // Watching it again in the middle of a loop must keep that loop.
+  await page.keyboard.press('e')
+  await state('running')
+  await page.keyboard.press('Escape')
+  const tick = await page.locator('#app').getAttribute('data-tick')
+  await page.locator('#watchStory').click()
+  await state('story')
+  await page.locator('#storySkip').click()
+  await state('paused')
+  assert.equal(await page.locator('#app').getAttribute('data-tick'), tick)
+  await page.locator('#resume').click()
+  await state('running')
+  await page.close()
+  console.log('Opening story, skipping and rewatching passed')
+}
+
 try {
   if (!url) {
     server = await createServer({ root, server: { host: '127.0.0.1', port: 0 } })
@@ -158,7 +196,8 @@ try {
   await keyboard()
   await touch()
   await dialogs()
-  await heist(browser, url, shots, errors)
+  await story()
+  await Promise.all([heist(browser, url, shots, errors), heist(browser, url, shots, errors, true)])
   assert.deepEqual(errors, [])
   console.log('No browser errors. Screenshots saved in ' + shots)
 } finally {
