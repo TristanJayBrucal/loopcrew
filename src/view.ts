@@ -53,9 +53,18 @@ export class View {
   urgent = false
   // The opening story points the camera at one spot. The game shows the whole map.
   focus: { x: number; z: number; zoom: number } | undefined
-  // Slow devices step down to a lower resolution instead of dropping frames.
+  // Slow devices first lower the resolution, then drop reflections and moving shadows.
   private sharpness = 1.75
   private pace = { at: 0, slow: 0 }
+  private lite = false
+  // People and diamonds. Their shadows would stay behind once the shadow map stops updating.
+  private movers: T.Object3D[] = []
+  private moves<O extends T.Object3D>(o: O) {
+    this.movers.push(o)
+    if (this.lite) o.traverse(part => { part.castShadow = false })
+    return o
+  }
+  private sky = new T.HemisphereLight(0xbfd2ee, 0x3a3a40, 0.75)
   private look = { x: 0, z: 0, zoom: 1 }
   private base = new T.Vector3()
   private shake = 0
@@ -82,7 +91,6 @@ export class View {
     this.scene.environment = studio.fromScene(new RoomEnvironment(), 0.04).texture
     this.scene.environmentIntensity = 0.42
     studio.dispose()
-    const sky = new T.HemisphereLight(0xbfd2ee, 0x3a3a40, 0.75)
     const sun = new T.DirectionalLight(0xffe6c4, 2.9)
     sun.target.position.set(6, 0, 4)
     sun.position.set(2, 11, 9)
@@ -96,7 +104,7 @@ export class View {
     sun.shadow.bias = -0.00028
     const rim = new T.DirectionalLight(0x7fb0e8, 1.3)
     rim.position.set(4, 3, -8)
-    this.scene.add(sky, sun, sun.target, rim, this.stage, this.chips.mesh)
+    this.scene.add(this.sky, sun, sun.target, rim, this.stage, this.chips.mesh)
     new ResizeObserver(() => this.resize()).observe(el)
   }
 
@@ -162,17 +170,18 @@ export class View {
   private addRunner(id: number, guard = false) {
     const color = guard ? red : id ? shades[id - 1] : yellow
     const model = runner(color, !guard && !!id, guard)
+    this.moves(model.group)
     const bad = id && !guard ? runner(red, true) : null
     const disc = new Parts()
     disc.ring(0, 0, 0, 0.475, 0.032, color)
     const ring = disc.finish(1, false)
     this.stage.add(model.group, ring)
-    if (bad) this.stage.add(bad.group)
+    if (bad) this.stage.add(this.moves(bad.group))
     const tag = this.tag(guard ? '!' : id ? String(id) : 'You', color, guard || id ? 'number' : 'you')
     const error = this.tag('!', red, 'number')
     const shadow = this.pool(this.level.start, 0, 0.9, 0.7)
     const shine = this.pool(this.level.start, color, 1.87, id || guard ? 0.46 : 0.25)
-    const carried = gem()
+    const carried = this.moves(gem())
     carried.scale.setScalar(0.6)
     this.stage.add(carried)
     const last = { x: 0, z: 0 }
@@ -325,11 +334,12 @@ export class View {
     this.chips.clear()
     this.loaded = this.time
     this.prev.sim = undefined
+    this.movers = []
     this.stage.add(floor(level), deck(level), obstacles(level), at(exitPad(), level.exit), at(vault(), level.loot))
     this.resize()
     this.renderer.shadowMap.needsUpdate = true
     const idle = (sim: Sim, p: Point) => sim.actors.every(a => Math.hypot(a.x - p.x, a.z - p.z) > 0.75)
-    const loot = at(gem(), level.loot, 0.98)
+    const loot = this.moves(at(gem(), level.loot, 0.98))
     this.stage.add(loot)
     const sparkle = this.flare(level.loot, 0xffba13, 0.95, 2, 0.14)
     const lootPool = this.pool(level.loot, 0xffa000, 3.3, 0.54)
@@ -591,8 +601,17 @@ export class View {
     // Long gaps are pauses or hidden tabs, not slow frames.
     if (gap > 400) return
     this.pace.slow = Math.max(0, this.pace.slow + (gap > 26 ? 1 : -1))
-    if (this.pace.slow < 45 || Math.min(window.devicePixelRatio, this.sharpness) <= 1) return
+    if (this.pace.slow < 45 || this.lite) return
     this.pace.slow = 0
+    if (Math.min(window.devicePixelRatio, this.sharpness) <= 1) {
+      this.lite = true
+      this.scene.environment = null
+      for (const mover of this.movers) mover.traverse(part => { part.castShadow = false })
+      // Brighter ambient light stands in for the reflections.
+      this.sky.intensity = 1.9
+      this.renderer.shadowMap.needsUpdate = true
+      return
+    }
     this.sharpness = Math.max(1, Math.min(window.devicePixelRatio, this.sharpness) - 0.25)
     this.resize()
   }
@@ -621,7 +640,7 @@ export class View {
     for (const update of this.updates) update(s, t, dt)
     this.chips.update(dt)
     // People cast real shadows, so the map follows them every frame.
-    this.renderer.shadowMap.needsUpdate = true
+    if (!this.lite) this.renderer.shadowMap.needsUpdate = true
     this.renderer.render(this.scene, this.camera)
   }
 }

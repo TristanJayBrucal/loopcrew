@@ -197,7 +197,7 @@ try {
   await touch()
   await dialogs()
   await story()
-  await heist(browser, url, shots, errors)
+  await Promise.all([heist(browser, url, shots, errors), heist(browser, url, shots, errors, true)])
   assert.deepEqual(errors, [])
   console.log('No browser errors. Screenshots saved in ' + shots)
 } finally {
