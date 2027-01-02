@@ -1,11 +1,12 @@
 import * as T from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { HEIGHT, elevation, type Level, type Point, type Sensor } from './levels'
 import type { Actor, Sim } from './sim'
 import { Chips } from './effects'
 import { Parts, at as place, cyan, deck, exitPad, floor, gem, mint, obstacles, padColors, plate, red, runner, shades, vault, yellow } from './models'
 
 const yaw = 33 * Math.PI / 180, pitch = 35 * Math.PI / 180
-const dark = 0x212e47, ink = 0x131c32
+const dark = 0x2d3238, ink = 0x14171c
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0')
 const panelNames = { decoy: 'Decoy', laser: 'Laser', timer: 'Timer', camera: 'Camera' }
 
@@ -34,6 +35,9 @@ const turn = (from: number, to: number, rate: number, dt: number) =>
 const portColors = [0x8f9bff, 0xffe45c]
 const confetti = [yellow, mint, cyan, 0xff88bb, 0xffffff]
 
+// How tall people stand next to the walls and crates.
+const SIZE = 1.18
+
 export class View {
   scene = new T.Scene()
   renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' })
@@ -47,6 +51,12 @@ export class View {
   // Set by the game each frame. Beat falls from 1 to 0 after each strong beat.
   beat = 0
   urgent = false
+  // The opening story points the camera at one spot. The game shows the whole map.
+  focus: { x: number; z: number; zoom: number } | undefined
+  // Slow devices step down to a lower resolution instead of dropping frames.
+  private sharpness = 1.75
+  private pace = { at: 0, slow: 0 }
+  private look = { x: 0, z: 0, zoom: 1 }
   private base = new T.Vector3()
   private shake = 0
   private last = 0
@@ -65,17 +75,26 @@ export class View {
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.shadowMap.autoUpdate = false
-    const sky = new T.HemisphereLight(0xe2edff, 0x8598c9, 1.58)
-    const sun = new T.DirectionalLight(0xfff2da, 2.08)
+    this.renderer.toneMapping = T.ACESFilmicToneMapping
+    this.renderer.toneMappingExposure = 1.12
+    // Soft studio reflections give metal, leather and the stone something to mirror.
+    const studio = new T.PMREMGenerator(this.renderer)
+    this.scene.environment = studio.fromScene(new RoomEnvironment(), 0.04).texture
+    this.scene.environmentIntensity = 0.42
+    studio.dispose()
+    const sky = new T.HemisphereLight(0xbfd2ee, 0x3a3a40, 0.75)
+    const sun = new T.DirectionalLight(0xffe6c4, 2.9)
     sun.target.position.set(6, 0, 4)
     sun.position.set(2, 11, 9)
     sun.castShadow = true
-    sun.shadow.mapSize.set(1536, 1536)
+    const detail = matchMedia('(pointer:coarse)').matches ? 1024 : 2048
+    sun.shadow.mapSize.set(detail, detail)
+    sun.shadow.radius = 2.5
     Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 9, bottom: -9, near: 1, far: 32 })
     sun.shadow.camera.updateProjectionMatrix()
     sun.shadow.normalBias = 0.018
     sun.shadow.bias = -0.00028
-    const rim = new T.DirectionalLight(0x76baff, 1.4)
+    const rim = new T.DirectionalLight(0x7fb0e8, 1.3)
     rim.position.set(4, 3, -8)
     this.scene.add(sky, sun, sun.target, rim, this.stage, this.chips.mesh)
     new ResizeObserver(() => this.resize()).observe(el)
@@ -102,7 +121,7 @@ export class View {
     this.camera.bottom = -this.camera.top
     this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld()
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75))
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.sharpness))
     this.renderer.setSize(this.width, this.height, false)
   }
 
@@ -124,7 +143,7 @@ export class View {
 
   private pool(p: Point, color: number, size: number, opacity = 0.62, h = 0.035) {
     const m = new T.Mesh(new T.PlaneGeometry(size, size), new T.MeshBasicMaterial({
-      color, transparent: true, opacity, map: gradient, depthWrite: false,
+      color, transparent: true, opacity, map: gradient, depthWrite: false, toneMapped: false,
       blending: color ? T.AdditiveBlending : T.NormalBlending,
     }))
     m.rotation.x = -Math.PI / 2
@@ -151,7 +170,7 @@ export class View {
     if (bad) this.stage.add(bad.group)
     const tag = this.tag(guard ? '!' : id ? String(id) : 'You', color, guard || id ? 'number' : 'you')
     const error = this.tag('!', red, 'number')
-    const shadow = this.pool(this.level.start, 0, 1.27, 0.9)
+    const shadow = this.pool(this.level.start, 0, 0.9, 0.7)
     const shine = this.pool(this.level.start, color, 1.87, id || guard ? 0.46 : 0.25)
     const carried = gem()
     carried.scale.setScalar(0.6)
@@ -196,14 +215,15 @@ export class View {
       m.body.rotation.x = lean
       m.body.rotation.z = cycle * 0.045
       const hop = alerted ? Math.max(0, Math.sin(Math.min(1, (t - startled) / 0.28) * Math.PI)) * 0.3 : 0
-      m.body.position.y = hop + (moving ? Math.abs(cycle) * 0.1 : 0.018 * Math.sin(t * 2.5 + id))
+      const bob = moving ? (1 - Math.abs(cycle)) * 0.035 - 0.03 : 0
+      m.body.position.y = hop + bob + (moving ? 0 : 0.006 * Math.sin(t * 2.2 + id))
       // Squash on landing, stretch in stride, and spring out of the floor at spawn.
       const age = t - (id || guard ? appeared : this.born)
       const grow = calm.matches ? 1 : age < 0.42 ? 1 - Math.exp(-age * 11) * Math.cos(age * 19) : 1
-      const stretch = moving ? (Math.abs(cycle) - 0.5) * 0.07 : 0.012 * Math.sin(t * 2.5 + id)
-      m.group.scale.set(grow * (1 - stretch * 0.6), Math.max(0.05, grow) * (1 + stretch), grow * (1 - stretch * 0.6))
+      const stretch = moving ? 0 : 0.004 * Math.sin(t * 2.2 + id)
+      m.group.scale.set(SIZE * grow * (1 - stretch * 0.6), SIZE * Math.max(0.05, grow) * (1 + stretch), SIZE * grow * (1 - stretch * 0.6))
       m.arms.forEach((arm, i) => {
-        arm.rotation.x = moving ? (i ? -1 : 1) * cycle * 0.95 : 0.06 * Math.sin(t * 2.5 + i)
+        arm.rotation.x = moving ? (i ? -1 : 1) * cycle * 0.75 - 0.25 : 0.04 * Math.sin(t * 2.2 + i) - 0.08
         arm.rotation.z = (i ? 1 : -1) * (confused ? 0.9 + 0.3 * Math.sin(t * 24) : 0.08)
       })
       // Every footfall kicks up dust, and runners shed a little of their color.
@@ -216,17 +236,20 @@ export class View {
       stride = step
       ring.scale.setScalar(1 + (moving ? 0 : 0.06 * Math.sin(t * 4 + id)))
       m.legs.forEach((l, i) => {
-        l.position.z = (i ? 1 : -1) * cycle * 0.2
-        l.position.y = Math.max(0, (i ? 1 : -1) * cycle * 0.12)
+        // The knee folds while the leg swings forward, and straightens to land.
+        const side = i ? 1 : -1, swing = moving ? Math.cos(sim.tick * 0.316) * side : 0
+        l.rotation.x = -side * cycle * 0.62 - Math.max(0, swing) * 0.25
+        l.position.y = 0.625 + hop + bob
+        m.knees[i].rotation.x = 0.06 + Math.max(0, swing) * 0.95
       })
       at(shadow, a, h + 0.009)
       at(shine, a, h + 0.015)
       at(ring, a, h + 0.022)
-      at(carried, a, h + 1.72)
+      at(carried, a, h + 1.98)
       carried.rotation.y = t * 2.4
       carried.position.y += 0.05 * Math.sin(t * 6)
-      tag(a, h + (carried.visible ? 2.2 : 1.69), !confused && (!guard || sim.guards[id].until >= 0))
-      error(a, 1.55, confused)
+      tag(a, h + (carried.visible ? 2.45 : 1.86), !confused && (!guard || sim.guards[id].until >= 0))
+      error(a, 1.86, confused)
     })
   }
 
@@ -308,7 +331,7 @@ export class View {
     const idle = (sim: Sim, p: Point) => sim.actors.every(a => Math.hypot(a.x - p.x, a.z - p.z) > 0.75)
     const loot = at(gem(), level.loot, 0.98)
     this.stage.add(loot)
-    const sparkle = this.flare(level.loot, 0xffba13, 0.95, 2.35, 0.62)
+    const sparkle = this.flare(level.loot, 0xffba13, 0.95, 2, 0.14)
     const lootPool = this.pool(level.loot, 0xffa000, 3.3, 0.54)
     const exitPool = this.pool(level.exit, mint, 3.7, 0.48, 0.083)
     // Rings climb from the exit once someone is carrying the loot.
@@ -562,7 +585,20 @@ export class View {
     Object.assign(p, { sim: s, tick: s.tick, status: s.status, carrier: s.carrier, noises: s.noises.length })
   }
 
+  private keepPace() {
+    const now = performance.now(), gap = now - this.pace.at
+    this.pace.at = now
+    // Long gaps are pauses or hidden tabs, not slow frames.
+    if (gap > 400) return
+    this.pace.slow = Math.max(0, this.pace.slow + (gap > 26 ? 1 : -1))
+    if (this.pace.slow < 45 || Math.min(window.devicePixelRatio, this.sharpness) <= 1) return
+    this.pace.slow = 0
+    this.sharpness = Math.max(1, Math.min(window.devicePixelRatio, this.sharpness) - 0.25)
+    this.resize()
+  }
+
   render(s: Sim, t: number) {
+    this.keepPace()
     const dt = Math.max(0, Math.min(0.1, t - this.last))
     this.last = this.time = t
     this.react(s, t)
@@ -571,14 +607,21 @@ export class View {
     const still = calm.matches
     const k = still ? 0 : this.shake
     const drift = still ? 0 : 0.045
+    const center = { x: (this.level.tiles[0].length - 1) / 2, z: (this.level.tiles.length - 1) / 2 }
+    const aim = this.focus ? { x: this.focus.x - center.x, z: this.focus.z - center.z, zoom: this.focus.zoom } : { x: 0, z: 0, zoom: 1 }
+    for (const key of ['x', 'z', 'zoom'] as const) this.look[key] = still ? aim[key] : ease(this.look[key], aim[key], 2.2, dt)
     this.camera.position.copy(this.base)
+    this.camera.position.x += this.look.x
+    this.camera.position.z += this.look.z
     this.camera.translateX(Math.sin(t * 47) * k + Math.sin(t * 0.43) * drift)
     this.camera.translateY(Math.cos(t * 39) * k + Math.sin(t * 0.31) * drift)
-    this.camera.zoom = still ? 1 : 1 - 0.13 * Math.exp(-4.5 * Math.max(0, t - this.loaded))
+    this.camera.zoom = this.look.zoom * (still ? 1 : 1 - 0.13 * Math.exp(-4.5 * Math.max(0, t - this.loaded)))
     this.camera.updateProjectionMatrix()
     this.camera.updateMatrixWorld()
     for (const update of this.updates) update(s, t, dt)
     this.chips.update(dt)
+    // People cast real shadows, so the map follows them every frame.
+    this.renderer.shadowMap.needsUpdate = true
     this.renderer.render(this.scene, this.camera)
   }
 }

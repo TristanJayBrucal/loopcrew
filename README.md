@@ -13,6 +13,10 @@ npm run dev
 
 Open the local address printed by Vite. To build, run `npm run build`. This type-checks the project, builds the static site in `dist/`, and creates `dist/LOOPCREW.html` as a single-file edition. Run `npm run preview` to serve the production build locally.
 
+## The story
+
+You are Wren, a locksmith who owes the wrong people, alone in Halden Tower with a stolen watch that winds back time. A five-page opening tells it on the first map with the game's own simulation. It shows on the first visit and can be skipped. Choose **Watch the story** in the pause menu or the field guide to see it again.
+
 ## Your first heist
 
 1. Hold **W** to walk up-right. Stop on the blue plate when the red door opens.
@@ -103,5 +107,7 @@ GitHub runs both commands on every pull request and before each publish. A faili
 - `src/sim.ts` implements fixed 60 Hz movement, collision, interactions, guard navigation, sight, recordings and victory. A frame stores its input mask, position and interaction result. Clones act oldest first. An early recording leaves its clone standing still after its last tick.
 - `src/levels.ts` contains the tile maps, timers, signal connections and hints. Coordinates identify tile centers. An optional `upper` map marks the raised floor and its stairs.
 - `src/models.ts` and `src/view.ts` build and render the isometric scene. Vision cones use the simulation's wall intersections.
+  Materials are physically based, and their wear comes from noise in the shader, so there are no image files. Slow devices step down to a lower resolution.
+- `src/story.ts` holds the opening story: its captions, camera positions and scripted inputs.
 - `src/main.ts` converts input into ticks, draws the HUD and manages attempts and replays. `src/audio.ts` synthesizes sound effects and mixes them with the score in `src/music.ts`. `src/effects.ts` draws sparks, dust and confetti. Visual effects never change the simulation.
 - `tests/solutions.ts` contains reproducible input sequences. `tests/browser.mjs` and `tests/heist.mjs` exercise the UI through Playwright.

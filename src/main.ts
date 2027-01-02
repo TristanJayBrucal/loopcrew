@@ -5,6 +5,7 @@ import { View } from './view'
 import { Sound } from './audio'
 import { shades } from './models'
 import { icon } from './icons'
+import { beats, Scene, stage } from './story'
 
 const el = (id: string) => document.getElementById(id)!
 const app = el('app')
@@ -81,6 +82,49 @@ function wash(kind: 'rewind' | 'alarm' | 'won') {
     : [{ opacity: kind === 'rewind' ? 0.3 : 0.75 }, { opacity: 0 }],
   { duration: kind === 'rewind' ? 420 : 1100, easing: 'ease-out' })
 }
+
+// The opening story. It shows once, and the help and pause menus can replay it.
+let scene: Scene | undefined, page = 0
+function tell(n: number) {
+  page = n
+  const beat = beats[n], rewound = n > 0 && beat.loop > beats[n - 1].loop
+  scene = new Scene(beat)
+  view.focus = beat.focus
+  accumulator = 0
+  el('storyTitle').textContent = beat.title
+  el('storyText').textContent = beat.text
+  el('storyDots').innerHTML = beats.map((_, i) => '<i' + (i === n ? ' class="on"' : '') + '></i>').join('')
+  el('storyNext').textContent = n < beats.length - 1 ? 'Next' : 'Start the job'
+  if (rewound) {
+    sound.play('reset')
+    wash('rewind')
+  }
+}
+function story() {
+  close()
+  overlay = 'story'
+  if (view.level !== stage) view.load(stage)
+  for (const part of document.querySelectorAll('header, #field, footer')) part.setAttribute('inert', '')
+  el('story').hidden = false
+  tell(0)
+  updateHud()
+  el('storyNext').focus({ preventScroll: true })
+}
+function leaveStory() {
+  try { localStorage.setItem('loopcrew-story', 'seen') } catch { /* Optional persistence. */ }
+  scene = view.focus = undefined
+  accumulator = 0
+  el('story').hidden = true
+  for (const part of document.querySelectorAll('[inert]')) part.removeAttribute('inert')
+  if (view.level !== sim.level) view.load(sim.level)
+  close()
+  // A loop that was already under way waits behind the pause menu.
+  if (started) pause()
+  else updateHud()
+}
+const turnPage = () => { if (page < beats.length - 1) tell(page + 1); else leaveStory() }
+el('storySkip').onclick = e => { e.stopPropagation(); leaveStory() }
+el('story').onclick = turnPage
 
 function clearInput() {
   keys.clear()
@@ -294,7 +338,7 @@ function updateHud() {
     setText(slot, a.confused ? '!' : String(a.id))
   }
   app.dataset.loot = sim.carrier === null ? '' : 'taken'
-  const state = overlay && overlay !== 'result' ? 'paused' : replay ? 'replay' :
+  const state = overlay === 'story' ? 'story' : overlay && overlay !== 'result' ? 'paused' : replay ? 'replay' :
     sim.status !== 'running' ? sim.status : started ? 'running' : 'ready'
   Object.assign(app.dataset, {
     state, tick: sim.tick, x: sim.player.x, z: sim.player.z, clones: sim.clones.length,
@@ -438,6 +482,7 @@ function pause() {
       pause()
       el('music').focus({ preventScroll: true })
     }],
+    ['watchStory', 'Watch the story', 'play', story],
   ], true)
 }
 function help() {
@@ -449,7 +494,7 @@ function help() {
     '<p>Timeline bars show movement. White marks show interactions. Press F to cycle through 1×, 2× and 4× speed.</p>' +
     '<details><summary>Show hints for ' + sim.level.name + '</summary><ol>' +
     sim.level.guide.map(s => '<li>' + s + '</li>').join('') + '</ol></details>',
-    [['back', 'Got it', 'check', close]], true)
+    [['back', 'Got it', 'check', close], ['watchStory', 'Watch the story', 'play', story]], true)
 }
 
 for (const [id, fn] of Object.entries({ levels: levelMenu, help, pause, end, sound: mute, speed: cycleSpeed })) {
@@ -466,9 +511,15 @@ window.addEventListener('keydown', e => {
   // Space presses the focused dialog button, unless it is held or tapped again
   // from ending the loop. Everywhere else it is a game key.
   const press = overlay && !e.repeat && performance.now() - openedAt > 400
-  if ((k === 'Space' && !press) || directions[k]) e.preventDefault()
+  if ((k === 'Space' && !press && overlay !== 'story') || directions[k]) e.preventDefault()
   if (e.repeat) return
   if (k === 'KeyM') { mute(); return }
+  if (overlay === 'story') {
+    // Space and Enter press the focused button on their own.
+    if (k === 'Escape') leaveStory()
+    else if (k === 'ArrowRight' || k === 'KeyE') turnPage()
+    return
+  }
   if (overlay) {
     if (k === 'Tab') {
       const buttons = [...el('modal').querySelectorAll<HTMLElement>('button:enabled, summary')]
@@ -593,10 +644,19 @@ function frame(now: number) {
     }
     updateHud()
   } else if (overlay === 'result' && elapsed < afterglow) elapsed += dt
+  if (scene) {
+    elapsed += dt
+    accumulator += dt * HZ
+    for (; accumulator >= 1; accumulator--) scene.step()
+  }
   conduct()
+  if (scene) view.render(scene.sim, elapsed)
   // Pausing freezes the scene. A finished loop plays out behind the dialog.
   if (!overlay || (overlay === 'result' && elapsed < afterglow)) view.render(sim, elapsed)
   requestAnimationFrame(frame)
 }
 selectLevel(0)
+let seen = false
+try { seen = localStorage.getItem('loopcrew-story') !== null } catch { /* Show it when storage is unavailable. */ }
+if (!seen) story()
 requestAnimationFrame(frame)

@@ -12,6 +12,7 @@ export async function heist(browser, url, shots, errors) {
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
   await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  await page.addInitScript(() => localStorage.setItem('loopcrew-story', 'seen'))
   await page.goto(url)
   const state = () => page.locator('#app').evaluate(el => ({ ...el.dataset }))
   const advance = async ms => {
